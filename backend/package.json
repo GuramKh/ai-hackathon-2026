@@ -1,0 +1,9 @@
+{
+  "name": "ai-hackathon-2026-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:tbc-auth": "node --env-file=../.env src/tbc-client.mjs"
+  }
+}

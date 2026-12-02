@@ -1,16 +1,16 @@
 import React from 'react';
-import { formatMoney } from '../i18n.js';
+import { formatMoney, localizeRiskAlert } from '../i18n.js';
 
 const CURRENCY_ORDER = ['GEL', 'USD', 'EUR'];
 
-export default function AccountCards({ overview, t, onRefresh, loading }) {
+export default function AccountCards({ overview, lang, t, onRefresh, loading }) {
   if (!overview) {
     return (
       <section className="panel">
         <div className="panel-header">
           <h2>{t.liquidityTitle}</h2>
         </div>
-        <p className="muted">Loading TBC account balances...</p>
+        <p className="muted">{t.loadingBalances}</p>
       </section>
     );
   }
@@ -72,18 +72,23 @@ export default function AccountCards({ overview, t, onRefresh, loading }) {
 
       {riskAlerts.length > 0 && (
         <div className="risk-banner-list" aria-label={t.riskAlertsTitle}>
-          {riskAlerts.map((alert) => (
-            <div
-              key={alert.id}
-              className={`risk-banner ${alert.severity === 'high' ? 'risk-high' : 'risk-medium'}`}
-            >
-              <span className="risk-pill">{alert.severity.toUpperCase()}</span>
-              <div>
-                <strong>{alert.title}</strong>
-                <p>{alert.message}</p>
+          {riskAlerts.map((alert) => {
+            const localized = localizeRiskAlert(alert, lang);
+            const severityText =
+              t.severityLabels?.[alert.severity] || alert.severity?.toUpperCase() || '';
+            return (
+              <div
+                key={alert.id}
+                className={`risk-banner ${alert.severity === 'high' ? 'risk-high' : 'risk-medium'}`}
+              >
+                <span className="risk-pill">{severityText}</span>
+                <div>
+                  <strong>{localized.title}</strong>
+                  <p>{localized.message}</p>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

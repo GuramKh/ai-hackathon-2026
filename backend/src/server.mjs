@@ -20,7 +20,11 @@ const CORS_HEADERS = Object.freeze({
   'Access-Control-Allow-Headers': 'Content-Type, Accept',
 });
 
-export async function buildAccountsOverview(bisService, accountNumber = DEMO_ACCOUNTS.PRIMARY) {
+export async function buildAccountsOverview(
+  bisService,
+  accountNumber = DEMO_ACCOUNTS.PRIMARY,
+  { lang = 'en' } = {},
+) {
   const currencies = ['GEL', 'USD', 'EUR'];
   const [balanceEntries, movementEntries] = await Promise.all([
     Promise.all(
@@ -59,7 +63,9 @@ export async function buildAccountsOverview(bisService, accountNumber = DEMO_ACC
     bucket.net = Number((bucket.inflows - bucket.outflows).toFixed(2));
   }
 
-  const riskAlerts = Object.values(balances).flatMap((bal) => computeRiskAlertsFromBalance(bal));
+  const riskAlerts = Object.values(balances).flatMap((bal) =>
+    computeRiskAlertsFromBalance(bal, { lang }),
+  );
 
   return {
     mode: bisService.getMode(),
@@ -150,7 +156,8 @@ export function createServer({
       // GET /api/accounts/overview
       if (method === 'GET' && pathname === '/api/accounts/overview') {
         const accountNumber = url.searchParams.get('accountNumber') || DEMO_ACCOUNTS.PRIMARY;
-        const overview = await buildAccountsOverview(bisService, accountNumber);
+        const langParam = url.searchParams.get('lang') === 'ka' ? 'ka' : 'en';
+        const overview = await buildAccountsOverview(bisService, accountNumber, { lang: langParam });
         return sendJson(res, 200, overview);
       }
 
@@ -187,6 +194,7 @@ export function createServer({
 
           const runResult = await resolvedAgent.run({
             prompt: body.prompt,
+            lang: body.lang,
             onEvent: (event) => writeSse(event.type, event),
           });
 
@@ -195,9 +203,10 @@ export function createServer({
           return;
         }
 
-        const runResult = await resolvedAgent.run({ prompt: body.prompt });
+        const runResult = await resolvedAgent.run({ prompt: body.prompt, lang: body.lang });
         return sendJson(res, 200, {
           runId: runResult.runId,
+          lang: runResult.lang,
           status: runResult.status,
           tbcMode: runResult.tbcMode,
           llmProvider: runResult.llmProvider,

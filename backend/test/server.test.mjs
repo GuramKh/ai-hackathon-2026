@@ -54,6 +54,35 @@ test('GET /api/health, /api/tools, and /api/accounts/overview return expected pa
   assert.equal(overview.balances.USD.overdraftLimit, 100000);
   assert.equal(overview.balances.EUR.blockedAmount, 8000);
   assert.equal(overview.riskAlerts.length, 2);
+  const eurAlert = overview.riskAlerts.find((a) => a.code === 'EUR_BLOCKED_FUNDS');
+  const usdAlert = overview.riskAlerts.find((a) => a.code === 'USD_OVERDRAFT_EXPOSURE');
+  assert.ok(eurAlert);
+  assert.equal(eurAlert.amount, 8000);
+  assert.equal(eurAlert.currency, 'EUR');
+  assert.equal(eurAlert.iban, overview.accountNumber);
+  assert.equal(eurAlert.currentBalance, 50000);
+  assert.equal(eurAlert.availableBalance, 42000);
+  assert.ok(usdAlert);
+  assert.equal(usdAlert.amount, 100000);
+  assert.equal(usdAlert.currency, 'USD');
+  assert.equal(usdAlert.overdraftLimit, 100000);
+});
+
+test('POST /api/agent/run honors explicit lang: "ka" for Georgian trace and summary', async (t) => {
+  const { baseUrl, close } = await startTestServer();
+  t.after(close);
+
+  const res = await fetch(`${baseUrl}/api/agent/run`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: 'Audit accounts and flag risks', lang: 'ka' }),
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.lang, 'ka');
+  assert.match(body.reply, /დაბლოკილი/);
+  assert.match(body.reply, /ოვერდრაფტ/);
+  assert.ok(body.trace.some((e) => e.type === 'plan' && /[\u10A0-\u10FF]/.test(e.message)));
 });
 
 test('POST /api/agent/run (JSON) + GET /api/agent/runs/:runId + POST /api/agent/approvals/:id', async (t) => {

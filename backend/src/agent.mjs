@@ -25,9 +25,19 @@ const SYSTEM_PROMPT = [
   'Respond in the same language as the user (Georgian or English) with concise, actionable financial summaries.',
 ].join(' ');
 
-export function computeRiskAlertsFromBalance(balance) {
+export function resolveLanguage(prompt, lang) {
+  if (isGeorgianText(prompt)) return 'ka';
+  if (typeof lang === 'string') {
+    const normalized = lang.trim().toLowerCase();
+    if (normalized === 'ka' || normalized === 'en') return normalized;
+  }
+  return 'en';
+}
+
+export function computeRiskAlertsFromBalance(balance, { lang = 'en' } = {}) {
   const alerts = [];
   if (!balance || typeof balance !== 'object') return alerts;
+  const ka = lang === 'ka';
 
   const blocked =
     typeof balance.blockedAmount === 'number'
@@ -40,12 +50,20 @@ export function computeRiskAlertsFromBalance(balance) {
     alerts.push({
       id: `risk-blocked-${balance.accountNumber}-${balance.currency}`,
       severity: 'high',
-      code: 'BLOCKED_FUNDS',
+      code: `${balance.currency}_BLOCKED_FUNDS`,
       accountNumber: balance.accountNumber,
+      iban: balance.accountNumber,
       currency: balance.currency,
       amount: blocked,
-      title: `Blocked ${balance.currency} Funds (${blocked.toLocaleString()} ${balance.currency})`,
-      message: `${blocked.toLocaleString()} ${balance.currency} is blocked on ${balance.accountNumber} (current ${balance.currentBalance.toLocaleString()} vs available ${balance.availableBalance.toLocaleString()}).`,
+      currentBalance: balance.currentBalance,
+      availableBalance: balance.availableBalance,
+      overdraftLimit: balance.overdraftLimit ?? null,
+      title: ka
+        ? `დაბლოკილი ${balance.currency} თანხა (${blocked.toLocaleString()} ${balance.currency})`
+        : `Blocked ${balance.currency} Funds (${blocked.toLocaleString()} ${balance.currency})`,
+      message: ka
+        ? `${blocked.toLocaleString()} ${balance.currency} დაბლოკილია ანგარიშზე ${balance.accountNumber} (მიმდინარე ${balance.currentBalance.toLocaleString()} vs ხელმისაწვდომი ${balance.availableBalance.toLocaleString()}).`
+        : `${blocked.toLocaleString()} ${balance.currency} is blocked on ${balance.accountNumber} (current ${balance.currentBalance.toLocaleString()} vs available ${balance.availableBalance.toLocaleString()}).`,
     });
   }
 
@@ -53,12 +71,20 @@ export function computeRiskAlertsFromBalance(balance) {
     alerts.push({
       id: `risk-overdraft-${balance.accountNumber}-${balance.currency}`,
       severity: 'medium',
-      code: 'OVERDRAFT_EXPOSURE',
+      code: `${balance.currency}_OVERDRAFT_EXPOSURE`,
       accountNumber: balance.accountNumber,
+      iban: balance.accountNumber,
       currency: balance.currency,
       amount: balance.overdraftLimit,
-      title: `${balance.currency} Overdraft Exposure (${balance.overdraftLimit.toLocaleString()} ${balance.currency})`,
-      message: `Available ${balance.currency} balance (${balance.availableBalance.toLocaleString()}) includes a ${balance.overdraftLimit.toLocaleString()} ${balance.currency} overdraft limit above cash balance (${balance.currentBalance.toLocaleString()}).`,
+      currentBalance: balance.currentBalance,
+      availableBalance: balance.availableBalance,
+      overdraftLimit: balance.overdraftLimit,
+      title: ka
+        ? `${balance.currency} ოვერდრაფტის ლიმიტი (${balance.overdraftLimit.toLocaleString()} ${balance.currency})`
+        : `${balance.currency} Overdraft Exposure (${balance.overdraftLimit.toLocaleString()} ${balance.currency})`,
+      message: ka
+        ? `ხელმისაწვდომი ${balance.currency} ბალანსი (${balance.availableBalance.toLocaleString()}) შეიცავს ${balance.overdraftLimit.toLocaleString()} ${balance.currency} ოვერდრაფტის ლიმიტს საკუთარ ნაშთზე ზემოთ (${balance.currentBalance.toLocaleString()}).`
+        : `Available ${balance.currency} balance (${balance.availableBalance.toLocaleString()}) includes a ${balance.overdraftLimit.toLocaleString()} ${balance.currency} overdraft limit above cash balance (${balance.currentBalance.toLocaleString()}).`,
     });
   }
 
@@ -178,16 +204,18 @@ export class FinPilotAgent {
     return approval ? structuredClone(approval) : null;
   }
 
-  async run({ prompt, onEvent } = {}) {
+  async run({ prompt, lang, onEvent } = {}) {
     if (typeof prompt !== 'string' || !prompt.trim()) {
       throw new Error('prompt is required and must be a non-empty string.');
     }
 
+    const effectiveLang = resolveLanguage(prompt, lang);
     const runId = `run-${crypto.randomUUID().slice(0, 8)}`;
     const nowIso = new Date().toISOString();
     const runState = {
       runId,
       prompt: prompt.trim(),
+      lang: effectiveLang,
       status: 'running',
       tbcMode: this.#bisService.getMode(),
       llmProvider: this.#llmProvider.provider,
@@ -220,18 +248,24 @@ export class FinPilotAgent {
     emit('run_started', {
       runId,
       prompt: runState.prompt,
+      lang: effectiveLang,
       tbcMode: runState.tbcMode,
       llmProvider: runState.llmProvider,
     });
 
     const toolSchemas = this.#toolsRegistry.getToolSchemas();
+    const systemPrompt =
+      effectiveLang === 'ka'
+        ? `${SYSTEM_PROMPT} Always respond in Georgian (ქართული ენა).`
+        : SYSTEM_PROMPT;
 
     try {
       for (let step = 1; step <= this.#maxSteps; step++) {
         const turn = await this.#llmProvider.nextTurn({
           messages: runState._messages,
           tools: toolSchemas,
-          systemPrompt: SYSTEM_PROMPT,
+          systemPrompt,
+          lang: effectiveLang,
         });
 
         if (turn.plan) {
@@ -325,7 +359,7 @@ export class FinPilotAgent {
               runState.pendingApproval = approval;
               runState.status = 'awaiting_approval';
 
-              const ka = isGeorgianText(runState.prompt);
+              const ka = effectiveLang === 'ka';
               runState.reply = ka
                 ? `გადარიცხვა მომზადებულია და ელოდება თქვენს დადასტურებას (Approval ID: ${approvalId}).`
                 : `Transfer prepared and paused awaiting your explicit approval (Approval ID: ${approvalId}).`;
@@ -347,7 +381,7 @@ export class FinPilotAgent {
               });
 
               if (call.name === 'get_account_balance' && result?.data) {
-                const alerts = computeRiskAlertsFromBalance(result.data);
+                const alerts = computeRiskAlertsFromBalance(result.data, { lang: effectiveLang });
                 for (const alert of alerts) {
                   if (!runState.riskAlerts.some((a) => a.id === alert.id)) {
                     runState.riskAlerts.push(alert);
@@ -425,7 +459,7 @@ export class FinPilotAgent {
     }
 
     const runState = this.#runs.get(approval.runId);
-    const ka = isGeorgianText(runState?.prompt || '');
+    const ka = runState?.lang === 'ka' || isGeorgianText(runState?.prompt || '');
     const resolvedAt = new Date().toISOString();
 
     const appendEvent = (type, payload = {}) => {
@@ -527,6 +561,7 @@ export class FinPilotAgent {
     return {
       runId: runState.runId,
       prompt: runState.prompt,
+      lang: runState.lang,
       status: runState.status,
       tbcMode: runState.tbcMode,
       llmProvider: runState.llmProvider,

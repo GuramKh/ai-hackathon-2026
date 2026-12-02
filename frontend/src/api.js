@@ -25,14 +25,14 @@ export async function fetchTools() {
 /**
  * Stream a FinPilot agent run via POST /api/agent/run with SSE (`stream: true`).
  */
-export async function streamAgentRun(prompt, { onEvent, onDone, signal } = {}) {
+export async function streamAgentRun(prompt, { lang, onEvent, onDone, signal } = {}) {
   const res = await fetch(apiUrl('/api/agent/run'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
     },
-    body: JSON.stringify({ prompt, stream: true }),
+    body: JSON.stringify({ prompt, lang, stream: true }),
     signal,
   });
 

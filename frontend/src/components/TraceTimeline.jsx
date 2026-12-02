@@ -1,4 +1,5 @@
 import React from 'react';
+import { localizeTraceEvent } from '../i18n.js';
 
 const EVENT_BADGE_CLASS = {
   run_started: 'ev-neutral',
@@ -13,33 +14,6 @@ const EVENT_BADGE_CLASS = {
   error: 'ev-danger',
 };
 
-function summarizeEvent(ev) {
-  switch (ev.type) {
-    case 'run_started':
-      return `Run ${ev.runId} started (TBC: ${ev.tbcMode}, LLM: ${ev.llmProvider})`;
-    case 'plan':
-      return ev.message || `Step ${ev.step} plan`;
-    case 'tool_call':
-      return `Calling ${ev.toolName}${ev.requiresApproval ? ' [APPROVAL REQUIRED]' : ''}`;
-    case 'tool_result':
-      return `${ev.toolName} ${ev.ok ? 'succeeded' : 'failed'}`;
-    case 'risk_alert':
-      return ev.alert?.title || 'Treasury risk detected';
-    case 'approval_required':
-      return `Paused for HITL approval (${ev.approval?.approvalId}) — ${ev.approval?.toolName}`;
-    case 'approval_resolved':
-      return `Approval ${ev.approvalId} ${ev.decision === 'approve' ? 'APPROVED' : 'REJECTED'}${ev.reason ? `: ${ev.reason}` : ''}`;
-    case 'assistant_message':
-      return ev.content ? ev.content.slice(0, 140) + (ev.content.length > 140 ? '…' : '') : 'Assistant response';
-    case 'run_completed':
-      return `Run finished (${ev.status})`;
-    case 'error':
-      return ev.message || 'Execution error';
-    default:
-      return ev.type;
-  }
-}
-
 function formatTime(iso) {
   if (!iso) return '';
   try {
@@ -53,7 +27,7 @@ function formatTime(iso) {
   }
 }
 
-export default function TraceTimeline({ events, t }) {
+export default function TraceTimeline({ events, lang, t }) {
   return (
     <section className="panel trace-panel">
       <div className="panel-header">
@@ -69,11 +43,11 @@ export default function TraceTimeline({ events, t }) {
             <li key={`${ev.seq || index}-${ev.type}`} className="trace-item">
               <div className="trace-item-head">
                 <span className={`event-badge ${EVENT_BADGE_CLASS[ev.type] || 'ev-neutral'}`}>
-                  {ev.type}
+                  {t.eventLabels?.[ev.type] || ev.type}
                 </span>
                 <span className="trace-time">{formatTime(ev.timestamp)}</span>
               </div>
-              <div className="trace-summary">{summarizeEvent(ev)}</div>
+              <div className="trace-summary">{localizeTraceEvent(ev, lang)}</div>
               <details className="trace-details">
                 <summary>{t.payloadToggle}</summary>
                 <pre>{JSON.stringify(ev, null, 2)}</pre>

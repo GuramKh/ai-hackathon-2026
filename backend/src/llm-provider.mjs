@@ -397,9 +397,9 @@ function extractTreasuryCode(prompt, fallback = '101001000') {
   return match ? match[1] : fallback;
 }
 
-async function runFinPilotDemoTurn({ messages }) {
+async function runFinPilotDemoTurn({ messages, lang }) {
   const userMessage = messages.find((m) => m.role === 'user')?.content || '';
-  const ka = isGeorgianText(userMessage);
+  const ka = isGeorgianText(userMessage) || lang === 'ka';
   const intent = detectDemoIntent(userMessage);
   const toolResults = messages.filter((m) => m.role === 'tool');
 

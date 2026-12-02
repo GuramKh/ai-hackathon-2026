@@ -64,11 +64,24 @@ test('Read-only multi-step audit (English) queries GEL/USD/EUR balances + moveme
   assert.equal(streamedEvents.length, run.trace.length);
 
   const riskCodes = run.riskAlerts.map((a) => a.code);
-  assert.ok(riskCodes.includes('BLOCKED_FUNDS'));
-  assert.ok(riskCodes.includes('OVERDRAFT_EXPOSURE'));
+  assert.ok(riskCodes.includes('EUR_BLOCKED_FUNDS'));
+  assert.ok(riskCodes.includes('USD_OVERDRAFT_EXPOSURE'));
 
   assert.match(run.reply, /8,000/);
   assert.match(run.reply, /100,000/);
+});
+
+test('Explicit lang: "ka" produces Georgian trace, alerts, and summary even for English prompt', async () => {
+  const agent = makeDemoAgent();
+  const run = await agent.run({ prompt: 'Audit accounts and flag risks', lang: 'ka' });
+
+  assert.equal(run.lang, 'ka');
+  assert.equal(run.status, 'completed');
+  const planEvents = run.trace.filter((e) => e.type === 'plan');
+  assert.ok(planEvents.length >= 1);
+  assert.match(planEvents[0].message, /[\u10A0-\u10FF]/);
+  assert.match(run.reply, /ხაზინისა და რისკების აუდიტი/);
+  assert.ok(run.riskAlerts.every((a) => /[\u10A0-\u10FF]/.test(a.title)));
 });
 
 test('Read-only multi-step audit (Georgian) returns Georgian report with EUR blocked & USD overdraft risks', async () => {

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { formatMoney } from '../i18n.js';
+import { formatMoney, localizeTransferType } from '../i18n.js';
 
 export default function ApprovalCard({ approval, t, onDecision, busy }) {
   const [reason, setReason] = useState('');
@@ -20,6 +20,30 @@ export default function ApprovalCard({ approval, t, onDecision, busy }) {
     executionData?.succeeded?.map((s) => s.transferId).join(', ') ||
     null;
 
+  const headerBadgeText = isApproved
+    ? t.statusApprovedBadge
+    : isRejected
+      ? t.statusRejectedBadge
+      : t.guardrailsPassed;
+
+  const headerBadgeClass = isApproved
+    ? 'badge badge-ok'
+    : isRejected
+      ? 'badge badge-danger'
+      : 'badge badge-cyan';
+
+  const headerTitle = isApproved
+    ? t.approvalApprovedTitle
+    : isRejected
+      ? t.approvalRejectedTitle
+      : t.approvalTitle;
+
+  const headerSubtitle = isApproved
+    ? t.approvalApprovedSubtitle
+    : isRejected
+      ? t.approvalRejectedSubtitle
+      : t.approvalSubtitle;
+
   return (
     <div
       className={`approval-card ${
@@ -28,9 +52,9 @@ export default function ApprovalCard({ approval, t, onDecision, busy }) {
     >
       <div className="approval-header">
         <div>
-          <span className="badge badge-cyan">{t.guardrailsPassed}</span>
-          <h3>{t.approvalTitle}</h3>
-          <p className="muted">{t.approvalSubtitle}</p>
+          <span className={headerBadgeClass}>{headerBadgeText}</span>
+          <h3>{headerTitle}</h3>
+          <p className="muted">{headerSubtitle}</p>
         </div>
         <code className="approval-id">{approval.approvalId}</code>
       </div>
@@ -40,8 +64,9 @@ export default function ApprovalCard({ approval, t, onDecision, busy }) {
           <span className="field-label">{t.transferType}</span>
           <div className="field-value">
             {summary.batchName
-              ? `${summary.action} — ${summary.batchName}`
-              : (summary.transferTypes || []).join(', ') || approval.toolName}
+              ? `${localizeTransferType(summary.action, t)} — ${summary.batchName}`
+              : (summary.transferTypes || []).map((tt) => localizeTransferType(tt, t)).join(', ') ||
+                approval.toolName}
           </div>
         </div>
         <div>
@@ -67,7 +92,7 @@ export default function ApprovalCard({ approval, t, onDecision, busy }) {
           {orders.map((order) => (
             <div key={order.transferExternalId} className="approval-order-row">
               <div>
-                <strong>{order.transferType}</strong>
+                <strong>{localizeTransferType(order.transferType, t)}</strong>
                 <div className="muted small">{order.description}</div>
                 <div className="muted small">
                   {order.treasuryCode ? (
@@ -125,7 +150,7 @@ export default function ApprovalCard({ approval, t, onDecision, busy }) {
           <strong>{t.executedBanner}</strong>
           {tbcReferenceId && (
             <span>
-              TBC Reference: <code>{tbcReferenceId}</code>
+              {t.tbcReferenceLabel}: <code>{tbcReferenceId}</code>
             </span>
           )}
         </div>

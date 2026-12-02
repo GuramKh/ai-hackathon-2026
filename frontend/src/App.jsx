@@ -7,6 +7,7 @@ import {
 } from './api.js';
 import AccountCards from './components/AccountCards.jsx';
 import ApprovalCard from './components/ApprovalCard.jsx';
+import MarkdownSummary from './components/MarkdownSummary.jsx';
 import TraceTimeline from './components/TraceTimeline.jsx';
 import { COPY } from './i18n.js';
 
@@ -63,6 +64,7 @@ export default function App() {
 
     try {
       await streamAgentRun(cleaned, {
+        lang,
         signal: controller.signal,
         onEvent: (ev) => {
           setEvents((prev) => [...prev, ev]);
@@ -173,6 +175,7 @@ export default function App() {
 
         <AccountCards
           overview={overview}
+          lang={lang}
           t={t}
           onRefresh={loadDashboard}
           loading={loadingOverview}
@@ -231,7 +234,7 @@ export default function App() {
                 <h2>{t.assistantTitle}</h2>
               </div>
               {reply ? (
-                <div className="assistant-reply">{reply}</div>
+                <MarkdownSummary content={reply} />
               ) : (
                 <p className="muted">{t.emptyAssistant}</p>
               )}
@@ -239,7 +242,7 @@ export default function App() {
           </div>
 
           <div className="workspace-right">
-            <TraceTimeline events={events} t={t} />
+            <TraceTimeline events={events} lang={lang} t={t} />
           </div>
         </div>
       </main>

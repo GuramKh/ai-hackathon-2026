@@ -498,13 +498,55 @@ code {
 }
 
 .assistant-reply {
-  white-space: pre-wrap;
   font-size: 0.92rem;
   line-height: 1.65;
   background: var(--surface-elevated);
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 16px;
+}
+
+.md-summary > :first-child {
+  margin-top: 0;
+}
+
+.md-summary > :last-child {
+  margin-bottom: 0;
+}
+
+.md-h2,
+.md-h3 {
+  margin: 14px 0 8px;
+  color: #e0f2fe;
+  letter-spacing: -0.01em;
+}
+
+.md-h2 {
+  font-size: 1.08rem;
+}
+
+.md-h3 {
+  font-size: 0.98rem;
+}
+
+.md-p {
+  margin: 6px 0;
+}
+
+.md-list {
+  margin: 6px 0 10px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.md-summary code {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(0, 174, 239, 0.14);
+  color: #7dd3fc;
+  font-size: 0.86em;
 }
 
 .approval-card {

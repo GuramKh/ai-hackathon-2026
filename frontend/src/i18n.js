@@ -5,6 +5,7 @@ export const COPY = {
     llmLabel: 'LLM',
     offlineBanner: 'Backend unreachable — start the API server with `cd backend && npm start`.',
     liquidityTitle: 'Multi-Currency Liquidity & Risk Overview',
+    loadingBalances: 'Loading TBC account balances...',
     accountLabel: 'Primary Operating IBAN',
     currentBalance: 'Current Balance',
     availableBalance: 'Available Balance',
@@ -12,6 +13,11 @@ export const COPY = {
     blockedBadge: 'Blocked / Restricted',
     healthyBadge: 'Liquid & Unencumbered',
     riskAlertsTitle: 'Active Treasury Risk Alerts',
+    severityLabels: {
+      high: 'HIGH',
+      medium: 'MEDIUM',
+      low: 'LOW',
+    },
     recentMovementsTitle: 'Recent Account Movements',
     commandTitle: 'FinPilot Command Center',
     commandPlaceholder: 'Ask FinPilot to audit liquidity, pay Georgian taxes, or prepare a batch payout...',
@@ -42,7 +48,14 @@ export const COPY = {
     payloadToggle: 'Inspect JSON payload',
     approvalTitle: 'Human-in-the-Loop Transfer Approval Required',
     approvalSubtitle: 'Execution is paused. TBC BIS pre-flight guardrails passed.',
+    approvalApprovedTitle: 'Transfer Approved & Submitted',
+    approvalApprovedSubtitle: 'CFO approved this payment and FinPilot submitted it to TBC BIS.',
+    approvalRejectedTitle: 'Transfer Rejected',
+    approvalRejectedSubtitle: 'Payment was cancelled before submission to TBC BIS.',
     guardrailsPassed: 'TBC Guardrails Passed',
+    statusApprovedBadge: 'Approved & Submitted',
+    statusRejectedBadge: 'Rejected',
+    tbcReferenceLabel: 'TBC Reference',
     transferType: 'Transfer Type',
     debitIban: 'Debit IBAN',
     creditIban: 'Credit IBAN',
@@ -57,6 +70,27 @@ export const COPY = {
     executedBanner: 'Submitted to TBC BIS',
     rejectedBanner: 'Transfer Rejected — Not Submitted',
     refreshLabel: 'Refresh',
+    transferTypeLabels: {
+      TransferToOwnAccount: 'Transfer to Own Account',
+      TransferWithinBank: 'Transfer Within TBC Bank',
+      TreasuryTransfer: 'Georgian State Treasury Transfer',
+      TransferToOtherBankNationalCurrency: 'Domestic Bank Transfer (GEL)',
+      TransferToOtherBankForeignCurrency: 'International Wire (FX)',
+      'Single Transfer Import': 'Single Transfer',
+      'Batch Transfer Import': 'Batch Transfer',
+    },
+    eventLabels: {
+      run_started: 'run_started',
+      plan: 'plan',
+      tool_call: 'tool_call',
+      tool_result: 'tool_result',
+      risk_alert: 'risk_alert',
+      approval_required: 'approval_required',
+      approval_resolved: 'approval_resolved',
+      assistant_message: 'assistant_message',
+      run_completed: 'run_completed',
+      error: 'error',
+    },
   },
   ka: {
     brandSubtitle: 'ავტონომიური AI CFO და ხაზინის აგენტი',
@@ -64,6 +98,7 @@ export const COPY = {
     llmLabel: 'LLM',
     offlineBanner: 'სერვერთან კავშირი ვერ დამყარდა — გაუშვით `cd backend && npm start`.',
     liquidityTitle: 'მულტისავალუტო ლიკვიდობა და რისკების მიმოხილვა',
+    loadingBalances: 'იტვირთება TBC ანგარიშების ბალანსები...',
     accountLabel: 'ძირითადი საოპერაციო IBAN',
     currentBalance: 'მიმდინარე ბალანსი',
     availableBalance: 'ხელმისაწვდომი ბალანსი',
@@ -71,6 +106,11 @@ export const COPY = {
     blockedBadge: 'დაბლოკილი თანხა',
     healthyBadge: 'თავისუფალი ლიკვიდობა',
     riskAlertsTitle: 'აქტიური ხაზინის რისკები',
+    severityLabels: {
+      high: 'მაღალი',
+      medium: 'საშუალო',
+      low: 'დაბალი',
+    },
     recentMovementsTitle: 'ბოლო საბანკო ოპერაციები',
     commandTitle: 'FinPilot მართვის პანელი',
     commandPlaceholder: 'მიუთითეთ დავალება: ანგარიშების აუდიტი, საბიუჯეტო გადასახადი ან ბეჩ გადარიცხვა...',
@@ -101,7 +141,14 @@ export const COPY = {
     payloadToggle: 'JSON მონაცემების ნახვა',
     approvalTitle: 'საჭიროა ადამიანის დადასტურება (HITL)',
     approvalSubtitle: 'გადარიცხვა დაპაუზებულია. TBC BIS ვალიდაცია წარმატებით გაიარა.',
+    approvalApprovedTitle: 'გადარიცხვა დადასტურდა და გაიგზავნა',
+    approvalApprovedSubtitle: 'CFO-მ დაადასტურა დავალება და FinPilot-მა გადაგზავნა TBC BIS-ში.',
+    approvalRejectedTitle: 'გადარიცხვა უარყოფილია',
+    approvalRejectedSubtitle: 'გადარიცხვა გაუქმდა TBC BIS-ში გაგზავნამდე.',
     guardrailsPassed: 'TBC ვალიდაცია წარმატებულია',
+    statusApprovedBadge: 'დადასტურებულია',
+    statusRejectedBadge: 'უარყოფილია',
+    tbcReferenceLabel: 'TBC რეფერენსი',
     transferType: 'გადარიცხვის ტიპი',
     debitIban: 'გამგზავნი IBAN',
     creditIban: 'მიმღები IBAN',
@@ -116,6 +163,27 @@ export const COPY = {
     executedBanner: 'გაიგზავნა TBC BIS-ში',
     rejectedBanner: 'გადარიცხვა უარყოფილია',
     refreshLabel: 'განახლება',
+    transferTypeLabels: {
+      TransferToOwnAccount: 'საკუთარ ანგარიშზე გადარიცხვა',
+      TransferWithinBank: 'შიდა საბანკო გადარიცხვა (TBC)',
+      TreasuryTransfer: 'საბიუჯეტო / სახაზინო გადარიცხვა',
+      TransferToOtherBankNationalCurrency: 'სხვა ბანკში გადარიცხვა (GEL)',
+      TransferToOtherBankForeignCurrency: 'საერთაშორისო გადარიცხვა (FX)',
+      'Single Transfer Import': 'ერთჯერადი გადარიცხვა',
+      'Batch Transfer Import': 'ბეჩ გადარიცხვა',
+    },
+    eventLabels: {
+      run_started: 'გაშვება',
+      plan: 'გეგმა',
+      tool_call: 'ინსტრუმენტი',
+      tool_result: 'შედეგი',
+      risk_alert: 'რისკი',
+      approval_required: 'დადასტურება',
+      approval_resolved: 'გადაწყვეტილება',
+      assistant_message: 'შეჯამება',
+      run_completed: 'დასრულდა',
+      error: 'შეცდომა',
+    },
   },
 };
 
@@ -126,4 +194,92 @@ export function formatMoney(amount, currency) {
     maximumFractionDigits: 2,
   });
   return currency ? `${formatted} ${currency}` : formatted;
+}
+
+export function localizeRiskAlert(alert, lang) {
+  if (!alert) return { title: '', message: '' };
+  const ka = lang === 'ka';
+  const code = alert.code || '';
+  const ccy = alert.currency || '';
+  const iban = alert.iban || alert.accountNumber || '';
+  const amt = typeof alert.amount === 'number' ? alert.amount.toLocaleString('en-US') : '';
+  const cur = typeof alert.currentBalance === 'number' ? alert.currentBalance.toLocaleString('en-US') : '';
+  const avail = typeof alert.availableBalance === 'number' ? alert.availableBalance.toLocaleString('en-US') : '';
+
+  if (code.endsWith('BLOCKED_FUNDS')) {
+    return ka
+      ? {
+          title: `დაბლოკილი ${ccy} თანხა (${amt} ${ccy})`,
+          message: `${amt} ${ccy} დაბლოკილია ანგარიშზე ${iban} (მიმდინარე ${cur} vs ხელმისაწვდომი ${avail}).`,
+        }
+      : {
+          title: `Blocked ${ccy} Funds (${amt} ${ccy})`,
+          message: `${amt} ${ccy} is blocked on ${iban} (current ${cur} vs available ${avail}).`,
+        };
+  }
+
+  if (code.endsWith('OVERDRAFT_EXPOSURE')) {
+    return ka
+      ? {
+          title: `${ccy} ოვერდრაფტის ლიმიტი (${amt} ${ccy})`,
+          message: `ხელმისაწვდომი ${ccy} ბალანსი (${avail}) შეიცავს ${amt} ${ccy} ოვერდრაფტის ლიმიტს საკუთარ ნაშთზე ზემოთ (${cur}).`,
+        }
+      : {
+          title: `${ccy} Overdraft Exposure (${amt} ${ccy})`,
+          message: `Available ${ccy} balance (${avail}) includes a ${amt} ${ccy} overdraft limit above cash balance (${cur}).`,
+        };
+  }
+
+  return { title: alert.title || '', message: alert.message || '' };
+}
+
+export function localizeTransferType(type, t) {
+  if (!type) return '—';
+  return t?.transferTypeLabels?.[type] || type;
+}
+
+export function localizeTraceEvent(ev, lang) {
+  const ka = lang === 'ka';
+  switch (ev.type) {
+    case 'run_started':
+      return ka
+        ? `გაშვება ${ev.runId} დაიწყო (TBC: ${ev.tbcMode}, LLM: ${ev.llmProvider})`
+        : `Run ${ev.runId} started (TBC: ${ev.tbcMode}, LLM: ${ev.llmProvider})`;
+    case 'plan':
+      return ev.message || (ka ? `ეტაპი ${ev.step} გეგმა` : `Step ${ev.step} plan`);
+    case 'tool_call':
+      return ka
+        ? `გამოძახება: ${ev.toolName}${ev.requiresApproval ? ' [საჭიროებს დადასტურებას]' : ''}`
+        : `Calling ${ev.toolName}${ev.requiresApproval ? ' [APPROVAL REQUIRED]' : ''}`;
+    case 'tool_result':
+      return ka
+        ? `${ev.toolName} ${ev.ok ? 'წარმატებით შესრულდა' : 'ჩაიშალა'}`
+        : `${ev.toolName} ${ev.ok ? 'succeeded' : 'failed'}`;
+    case 'risk_alert':
+      return ev.alert
+        ? localizeRiskAlert(ev.alert, lang).title
+        : ka
+          ? 'გამოვლინდა ხაზინის რისკი'
+          : 'Treasury risk detected';
+    case 'approval_required':
+      return ka
+        ? `დაპაუზდა ადამიანის დადასტურებისთვის (${ev.approval?.approvalId}) — ${ev.approval?.toolName}`
+        : `Paused for HITL approval (${ev.approval?.approvalId}) — ${ev.approval?.toolName}`;
+    case 'approval_resolved':
+      return ka
+        ? `დადასტურება ${ev.approvalId}: ${ev.decision === 'approve' ? 'დამტკიცდა' : 'უარყოფილია'}${ev.reason ? ` — ${ev.reason}` : ''}`
+        : `Approval ${ev.approvalId} ${ev.decision === 'approve' ? 'APPROVED' : 'REJECTED'}${ev.reason ? `: ${ev.reason}` : ''}`;
+    case 'assistant_message':
+      return ev.content
+        ? ev.content.slice(0, 140) + (ev.content.length > 140 ? '…' : '')
+        : ka
+          ? 'ასისტენტის პასუხი'
+          : 'Assistant response';
+    case 'run_completed':
+      return ka ? `გაშვება დასრულდა (${ev.status})` : `Run finished (${ev.status})`;
+    case 'error':
+      return ev.message || (ka ? 'შესრულების შეცდომა' : 'Execution error');
+    default:
+      return ev.type;
+  }
 }

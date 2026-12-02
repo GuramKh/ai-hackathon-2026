@@ -1,0 +1,115 @@
+import React from 'react';
+import { formatMoney } from '../i18n.js';
+
+const CURRENCY_ORDER = ['GEL', 'USD', 'EUR'];
+
+export default function AccountCards({ overview, t, onRefresh, loading }) {
+  if (!overview) {
+    return (
+      <section className="panel">
+        <div className="panel-header">
+          <h2>{t.liquidityTitle}</h2>
+        </div>
+        <p className="muted">Loading TBC account balances...</p>
+      </section>
+    );
+  }
+
+  const { accountNumber, balances = {}, riskAlerts = [], recentMovements = [] } = overview;
+
+  return (
+    <section className="panel">
+      <div className="panel-header">
+        <div>
+          <h2>{t.liquidityTitle}</h2>
+          <p className="iban-sub">
+            {t.accountLabel}: <code>{accountNumber}</code>
+          </p>
+        </div>
+        <button className="btn btn-ghost" type="button" onClick={onRefresh} disabled={loading}>
+          {t.refreshLabel}
+        </button>
+      </div>
+
+      <div className="currency-grid">
+        {CURRENCY_ORDER.map((ccy) => {
+          const bal = balances[ccy];
+          if (!bal) return null;
+          const hasBlocked = typeof bal.blockedAmount === 'number' && bal.blockedAmount > 0;
+          const hasOverdraft = typeof bal.overdraftLimit === 'number' && bal.overdraftLimit > 0;
+
+          return (
+            <div
+              key={ccy}
+              className={`currency-card ${hasBlocked ? 'card-danger' : hasOverdraft ? 'card-warning' : 'card-healthy'}`}
+            >
+              <div className="currency-card-top">
+                <span className="currency-code">{ccy}</span>
+                {hasBlocked ? (
+                  <span className="badge badge-danger">
+                    {t.blockedBadge}: {formatMoney(bal.blockedAmount, ccy)}
+                  </span>
+                ) : hasOverdraft ? (
+                  <span className="badge badge-warning">
+                    {t.overdraftBadge}: {formatMoney(bal.overdraftLimit, ccy)}
+                  </span>
+                ) : (
+                  <span className="badge badge-ok">{t.healthyBadge}</span>
+                )}
+              </div>
+
+              <div className="balance-primary">{formatMoney(bal.availableBalance, ccy)}</div>
+              <div className="balance-meta">
+                <span>{t.availableBalance}</span>
+                <span>
+                  {t.currentBalance}: <strong>{formatMoney(bal.currentBalance, ccy)}</strong>
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {riskAlerts.length > 0 && (
+        <div className="risk-banner-list" aria-label={t.riskAlertsTitle}>
+          {riskAlerts.map((alert) => (
+            <div
+              key={alert.id}
+              className={`risk-banner ${alert.severity === 'high' ? 'risk-high' : 'risk-medium'}`}
+            >
+              <span className="risk-pill">{alert.severity.toUpperCase()}</span>
+              <div>
+                <strong>{alert.title}</strong>
+                <p>{alert.message}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {recentMovements.length > 0 && (
+        <details className="movements-drawer">
+          <summary>
+            {t.recentMovementsTitle} ({recentMovements.length})
+          </summary>
+          <div className="movements-list">
+            {recentMovements.slice(0, 6).map((mov) => (
+              <div key={mov.movementId} className="movement-row">
+                <div>
+                  <div className="movement-desc">{mov.description}</div>
+                  <div className="movement-meta">
+                    {mov.valueDate} · {mov.counterpartyName} · <code>{mov.movementId}</code>
+                  </div>
+                </div>
+                <div className={`movement-amount ${mov.debitCredit === 'Credit' ? 'amt-credit' : 'amt-debit'}`}>
+                  {mov.debitCredit === 'Credit' ? '+' : '-'}
+                  {formatMoney(mov.amount, mov.currency)}
+                </div>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+    </section>
+  );
+}

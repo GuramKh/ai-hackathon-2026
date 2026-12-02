@@ -1,0 +1,563 @@
+/**
+ * FinPilot Multi-Step Agentic Orchestrator with Human-in-the-Loop (HITL) Guardrails.
+ *
+ * Hard safety rule: Any tool marked `requiresApproval: true` (`import_single_transfers`,
+ * `import_batch_transfer`) is strictly pre-validated with `tbc-validators.mjs` and PAUSED
+ * as a pending approval before execution. It is NEVER executed without explicit human approval.
+ */
+
+import crypto from 'node:crypto';
+import { createLlmProvider, isGeorgianText } from './llm-provider.mjs';
+import { createTbcBisService } from './tbc-bis.mjs';
+import { createTbcTools } from './tbc-tools.mjs';
+import {
+  TbcValidationError,
+  validateBatchTransferRequest,
+  validateSingleTransferRequest,
+} from './tbc-validators.mjs';
+
+export const DEFAULT_MAX_STEPS = 8;
+
+const SYSTEM_PROMPT = [
+  'You are FinPilot, an autonomous AI CFO & Treasury Agent for Georgian SMEs integrated with TBC Bank BIS.',
+  'Always inspect balances or statuses before initiating payments.',
+  'Never fabricate account numbers, balances, or transfer IDs; rely strictly on tool results.',
+  'Respond in the same language as the user (Georgian or English) with concise, actionable financial summaries.',
+].join(' ');
+
+export function computeRiskAlertsFromBalance(balance) {
+  const alerts = [];
+  if (!balance || typeof balance !== 'object') return alerts;
+
+  const blocked =
+    typeof balance.blockedAmount === 'number'
+      ? balance.blockedAmount
+      : balance.overdraftLimit == null && balance.currentBalance > balance.availableBalance
+        ? Number((balance.currentBalance - balance.availableBalance).toFixed(2))
+        : 0;
+
+  if (blocked > 0) {
+    alerts.push({
+      id: `risk-blocked-${balance.accountNumber}-${balance.currency}`,
+      severity: 'high',
+      code: 'BLOCKED_FUNDS',
+      accountNumber: balance.accountNumber,
+      currency: balance.currency,
+      amount: blocked,
+      title: `Blocked ${balance.currency} Funds (${blocked.toLocaleString()} ${balance.currency})`,
+      message: `${blocked.toLocaleString()} ${balance.currency} is blocked on ${balance.accountNumber} (current ${balance.currentBalance.toLocaleString()} vs available ${balance.availableBalance.toLocaleString()}).`,
+    });
+  }
+
+  if (typeof balance.overdraftLimit === 'number' && balance.overdraftLimit > 0) {
+    alerts.push({
+      id: `risk-overdraft-${balance.accountNumber}-${balance.currency}`,
+      severity: 'medium',
+      code: 'OVERDRAFT_EXPOSURE',
+      accountNumber: balance.accountNumber,
+      currency: balance.currency,
+      amount: balance.overdraftLimit,
+      title: `${balance.currency} Overdraft Exposure (${balance.overdraftLimit.toLocaleString()} ${balance.currency})`,
+      message: `Available ${balance.currency} balance (${balance.availableBalance.toLocaleString()}) includes a ${balance.overdraftLimit.toLocaleString()} ${balance.currency} overdraft limit above cash balance (${balance.currentBalance.toLocaleString()}).`,
+    });
+  }
+
+  return alerts;
+}
+
+function preValidateMutatingTool(toolName, args) {
+  if (toolName === 'import_single_transfers') {
+    const check = validateSingleTransferRequest(args);
+    if (!check.valid) {
+      throw new TbcValidationError(
+        `Single transfer pre-validation failed for ${check.invalidOrders.length} order(s).`,
+        check.errors,
+      );
+    }
+    return { singleTransferOrders: check.validOrders };
+  }
+
+  if (toolName === 'import_batch_transfer') {
+    return validateBatchTransferRequest(args);
+  }
+
+  return args;
+}
+
+function buildApprovalSummary(toolName, args) {
+  if (toolName === 'import_single_transfers') {
+    const orders = args.singleTransferOrders || [];
+    const totalAmount = Number(orders.reduce((sum, o) => sum + (Number(o.amount) || 0), 0).toFixed(2));
+    const currencies = [...new Set(orders.map((o) => o.currency))];
+    return {
+      action: 'Single Transfer Import',
+      orderCount: orders.length,
+      totalAmount,
+      currencies,
+      transferTypes: [...new Set(orders.map((o) => o.transferType))],
+      debitAccounts: [...new Set(orders.map((o) => o.debitAccount))],
+      orders: orders.map((o) => ({
+        transferExternalId: o.transferExternalId,
+        transferType: o.transferType,
+        debitAccount: o.debitAccount,
+        creditAccount: o.creditAccount || null,
+        treasuryCode: o.treasuryCode || null,
+        amount: o.amount,
+        currency: o.currency,
+        description: o.description,
+      })),
+    };
+  }
+
+  if (toolName === 'import_batch_transfer') {
+    const orders = args.transferOrders || [];
+    const totalAmount = Number(orders.reduce((sum, o) => sum + (Number(o.amount) || 0), 0).toFixed(2));
+    const currencies = [...new Set(orders.map((o) => o.currency))];
+    return {
+      action: 'Batch Transfer Import',
+      batchName: args.batchName,
+      batchTransferExternalId: args.batchTransferExternalId,
+      debitAccount: args.debitAccount,
+      orderCount: orders.length,
+      totalAmount,
+      currencies,
+      orders: orders.map((o) => ({
+        transferExternalId: o.transferExternalId,
+        transferType: o.transferType,
+        creditAccount: o.creditAccount || null,
+        treasuryCode: o.treasuryCode || null,
+        amount: o.amount,
+        currency: o.currency,
+        description: o.description,
+      })),
+    };
+  }
+
+  return { action: toolName };
+}
+
+export class FinPilotAgent {
+  #bisService;
+  #toolsRegistry;
+  #llmProvider;
+  #maxSteps;
+  #runs = new Map();
+  #approvals = new Map();
+
+  constructor({
+    bisService = createTbcBisService(),
+    toolsRegistry,
+    llmProvider = createLlmProvider(),
+    maxSteps = DEFAULT_MAX_STEPS,
+  } = {}) {
+    this.#bisService = bisService;
+    this.#toolsRegistry = toolsRegistry || createTbcTools(bisService);
+    this.#llmProvider = llmProvider;
+    this.#maxSteps = maxSteps;
+  }
+
+  get bisService() {
+    return this.#bisService;
+  }
+
+  get toolsRegistry() {
+    return this.#toolsRegistry;
+  }
+
+  get llmProvider() {
+    return this.#llmProvider;
+  }
+
+  getRun(runId) {
+    const run = this.#runs.get(runId);
+    return run ? this.#serializeRun(run) : null;
+  }
+
+  getApproval(approvalId) {
+    const approval = this.#approvals.get(approvalId);
+    return approval ? structuredClone(approval) : null;
+  }
+
+  async run({ prompt, onEvent } = {}) {
+    if (typeof prompt !== 'string' || !prompt.trim()) {
+      throw new Error('prompt is required and must be a non-empty string.');
+    }
+
+    const runId = `run-${crypto.randomUUID().slice(0, 8)}`;
+    const nowIso = new Date().toISOString();
+    const runState = {
+      runId,
+      prompt: prompt.trim(),
+      status: 'running',
+      tbcMode: this.#bisService.getMode(),
+      llmProvider: this.#llmProvider.provider,
+      trace: [],
+      riskAlerts: [],
+      pendingApproval: null,
+      reply: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      _messages: [{ role: 'user', content: prompt.trim() }],
+    };
+
+    this.#runs.set(runId, runState);
+
+    const emit = (type, payload = {}) => {
+      const event = {
+        seq: runState.trace.length + 1,
+        type,
+        timestamp: new Date().toISOString(),
+        ...payload,
+      };
+      runState.trace.push(event);
+      runState.updatedAt = event.timestamp;
+      if (typeof onEvent === 'function') {
+        onEvent(event);
+      }
+      return event;
+    };
+
+    emit('run_started', {
+      runId,
+      prompt: runState.prompt,
+      tbcMode: runState.tbcMode,
+      llmProvider: runState.llmProvider,
+    });
+
+    const toolSchemas = this.#toolsRegistry.getToolSchemas();
+
+    try {
+      for (let step = 1; step <= this.#maxSteps; step++) {
+        const turn = await this.#llmProvider.nextTurn({
+          messages: runState._messages,
+          tools: toolSchemas,
+          systemPrompt: SYSTEM_PROMPT,
+        });
+
+        if (turn.plan) {
+          emit('plan', { step, message: turn.plan });
+        }
+
+        if (turn.type === 'final') {
+          runState.reply = turn.content;
+          runState.status = 'completed';
+          runState._messages.push({ role: 'assistant', content: turn.content });
+          emit('assistant_message', { content: turn.content });
+          emit('run_completed', { status: 'completed' });
+          return this.#serializeRun(runState);
+        }
+
+        if (turn.type === 'tool_calls' && Array.isArray(turn.toolCalls) && turn.toolCalls.length > 0) {
+          runState._messages.push({
+            role: 'assistant',
+            content: turn.plan || '',
+            toolCalls: turn.toolCalls,
+          });
+
+          for (const call of turn.toolCalls) {
+            const tool = this.#toolsRegistry.getTool(call.name);
+            if (!tool) {
+              const errMsg = `Unknown tool requested by LLM: ${call.name}`;
+              emit('error', { message: errMsg });
+              runState._messages.push({
+                role: 'tool',
+                toolCallId: call.id,
+                toolName: call.name,
+                content: { error: errMsg },
+              });
+              continue;
+            }
+
+            emit('tool_call', {
+              step,
+              toolCallId: call.id,
+              toolName: call.name,
+              args: call.args,
+              requiresApproval: tool.requiresApproval,
+            });
+
+            // HARD SAFETY GUARDRAIL: never execute approval-gated tools automatically
+            if (tool.requiresApproval) {
+              let validatedArgs;
+              try {
+                validatedArgs = preValidateMutatingTool(call.name, call.args);
+              } catch (validationErr) {
+                const errPayload = {
+                  error: validationErr.message,
+                  code: validationErr.code || 'TBC_VALIDATION_ERROR',
+                  errors: validationErr.errors || [],
+                };
+                emit('tool_result', {
+                  step,
+                  toolCallId: call.id,
+                  toolName: call.name,
+                  ok: false,
+                  error: errPayload,
+                });
+                emit('error', {
+                  message: validationErr.message,
+                  code: errPayload.code,
+                  errors: errPayload.errors,
+                });
+                runState.status = 'failed';
+                runState.reply = validationErr.message;
+                emit('run_completed', { status: 'failed' });
+                return this.#serializeRun(runState);
+              }
+
+              const approvalId = `apr-${crypto.randomUUID().slice(0, 8)}`;
+              const approval = {
+                approvalId,
+                runId,
+                toolCallId: call.id,
+                toolName: call.name,
+                args: validatedArgs,
+                summary: buildApprovalSummary(call.name, validatedArgs),
+                status: 'pending',
+                decision: null,
+                reason: null,
+                executionResult: null,
+                createdAt: new Date().toISOString(),
+                resolvedAt: null,
+              };
+
+              this.#approvals.set(approvalId, approval);
+              runState.pendingApproval = approval;
+              runState.status = 'awaiting_approval';
+
+              const ka = isGeorgianText(runState.prompt);
+              runState.reply = ka
+                ? `გადარიცხვა მომზადებულია და ელოდება თქვენს დადასტურებას (Approval ID: ${approvalId}).`
+                : `Transfer prepared and paused awaiting your explicit approval (Approval ID: ${approvalId}).`;
+
+              emit('approval_required', { approval: structuredClone(approval) });
+              emit('assistant_message', { content: runState.reply });
+              return this.#serializeRun(runState);
+            }
+
+            // Read-only tool execution
+            try {
+              const result = await tool.execute(call.args);
+              emit('tool_result', {
+                step,
+                toolCallId: call.id,
+                toolName: call.name,
+                ok: true,
+                result,
+              });
+
+              if (call.name === 'get_account_balance' && result?.data) {
+                const alerts = computeRiskAlertsFromBalance(result.data);
+                for (const alert of alerts) {
+                  if (!runState.riskAlerts.some((a) => a.id === alert.id)) {
+                    runState.riskAlerts.push(alert);
+                    emit('risk_alert', { alert });
+                  }
+                }
+              }
+
+              runState._messages.push({
+                role: 'tool',
+                toolCallId: call.id,
+                toolName: call.name,
+                content: result,
+              });
+            } catch (toolErr) {
+              const errPayload = {
+                message: toolErr.message,
+                status: toolErr.status || 500,
+                code: toolErr.code || 'TOOL_EXECUTION_ERROR',
+              };
+              emit('tool_result', {
+                step,
+                toolCallId: call.id,
+                toolName: call.name,
+                ok: false,
+                error: errPayload,
+              });
+              runState._messages.push({
+                role: 'tool',
+                toolCallId: call.id,
+                toolName: call.name,
+                content: { error: errPayload },
+              });
+            }
+          }
+          continue;
+        }
+
+        throw new Error('LLM returned an unexpected turn payload.');
+      }
+
+      const maxStepsMsg = `Agent exceeded maxSteps (${this.#maxSteps}) without completing.`;
+      emit('error', { message: maxStepsMsg });
+      runState.status = 'failed';
+      runState.reply = maxStepsMsg;
+      emit('run_completed', { status: 'failed' });
+      return this.#serializeRun(runState);
+    } catch (err) {
+      emit('error', { message: err.message });
+      runState.status = 'failed';
+      runState.reply = err.message;
+      emit('run_completed', { status: 'failed' });
+      return this.#serializeRun(runState);
+    }
+  }
+
+  async resolveApproval(approvalId, { decision, reason = '' } = {}) {
+    const approval = this.#approvals.get(approvalId);
+    if (!approval) {
+      const err = new Error(`Approval "${approvalId}" not found.`);
+      err.status = 404;
+      throw err;
+    }
+
+    if (approval.status !== 'pending') {
+      const err = new Error(`Approval "${approvalId}" is already ${approval.status}.`);
+      err.status = 409;
+      throw err;
+    }
+
+    if (decision !== 'approve' && decision !== 'reject') {
+      const err = new Error('decision must be either "approve" or "reject".');
+      err.status = 400;
+      throw err;
+    }
+
+    const runState = this.#runs.get(approval.runId);
+    const ka = isGeorgianText(runState?.prompt || '');
+    const resolvedAt = new Date().toISOString();
+
+    const appendEvent = (type, payload = {}) => {
+      if (!runState) return;
+      const event = {
+        seq: runState.trace.length + 1,
+        type,
+        timestamp: new Date().toISOString(),
+        ...payload,
+      };
+      runState.trace.push(event);
+      runState.updatedAt = event.timestamp;
+    };
+
+    approval.decision = decision;
+    approval.reason = reason || null;
+    approval.resolvedAt = resolvedAt;
+
+    if (decision === 'reject') {
+      approval.status = 'rejected';
+      appendEvent('approval_resolved', {
+        approvalId,
+        decision: 'reject',
+        reason: approval.reason,
+      });
+
+      const reply = ka
+        ? `გადარიცხვა გაუქმდა მომხმარებლის გადაწყვეტილებით${reason ? ` (${reason})` : ''}. TBC API-ზე მოთხოვნა არ გაგზავნილა.`
+        : `Transfer rejected${reason ? ` (${reason})` : ''}. No payment was submitted to TBC BIS.`;
+
+      if (runState) {
+        runState.pendingApproval = null;
+        runState.status = 'rejected';
+        runState.reply = reply;
+        appendEvent('assistant_message', { content: reply });
+        appendEvent('run_completed', { status: 'rejected' });
+      }
+
+      return {
+        approval: structuredClone(approval),
+        run: runState ? this.#serializeRun(runState) : null,
+      };
+    }
+
+    // Approved: execute the validated transfer tool
+    approval.status = 'approved';
+    appendEvent('approval_resolved', {
+      approvalId,
+      decision: 'approve',
+      reason: approval.reason,
+    });
+
+    try {
+      const executionResult = await this.#toolsRegistry.executeTool(approval.toolName, approval.args);
+      approval.executionResult = executionResult;
+
+      appendEvent('tool_result', {
+        toolCallId: approval.toolCallId,
+        toolName: approval.toolName,
+        ok: true,
+        result: executionResult,
+      });
+
+      const reply = formatApprovedTransferReply({
+        toolName: approval.toolName,
+        executionResult,
+        ka,
+      });
+
+      if (runState) {
+        runState.pendingApproval = null;
+        runState.status = 'completed';
+        runState.reply = reply;
+        appendEvent('assistant_message', { content: reply });
+        appendEvent('run_completed', { status: 'completed' });
+      }
+
+      return {
+        approval: structuredClone(approval),
+        run: runState ? this.#serializeRun(runState) : null,
+      };
+    } catch (err) {
+      approval.status = 'failed';
+      approval.executionResult = { error: err.message, status: err.status || 500 };
+
+      appendEvent('error', { message: err.message });
+      if (runState) {
+        runState.pendingApproval = null;
+        runState.status = 'failed';
+        runState.reply = err.message;
+        appendEvent('run_completed', { status: 'failed' });
+      }
+
+      throw err;
+    }
+  }
+
+  #serializeRun(runState) {
+    return {
+      runId: runState.runId,
+      prompt: runState.prompt,
+      status: runState.status,
+      tbcMode: runState.tbcMode,
+      llmProvider: runState.llmProvider,
+      trace: structuredClone(runState.trace),
+      riskAlerts: structuredClone(runState.riskAlerts),
+      pendingApproval: runState.pendingApproval ? structuredClone(runState.pendingApproval) : null,
+      reply: runState.reply,
+      createdAt: runState.createdAt,
+      updatedAt: runState.updatedAt,
+    };
+  }
+}
+
+function formatApprovedTransferReply({ toolName, executionResult, ka }) {
+  const data = executionResult?.data || {};
+  if (toolName === 'import_batch_transfer') {
+    const batchId = data.batchTransferId || 'N/A';
+    return ka
+      ? `ბეჩ გადარიცხვა დადასტურდა და გაიგზავნა TBC BIS-ში. Batch ID: **${batchId}** (${data.totalOrders ?? 0} დავალება).`
+      : `Batch transfer approved and submitted to TBC BIS. Batch ID: **${batchId}** (${data.totalOrders ?? 0} orders).`;
+  }
+
+  const succeeded = Array.isArray(data.succeeded) ? data.succeeded : [];
+  const failed = Array.isArray(data.failed) ? data.failed : [];
+  const ids = succeeded.map((s) => s.transferId).join(', ') || 'N/A';
+
+  return ka
+    ? `გადარიცხვა დადასტურდა და გაიგზავნა TBC BIS-ში. Transfer ID: **${ids}** (წარმატებული: ${succeeded.length}, ჩაშლილი: ${failed.length}).`
+    : `Transfer approved and submitted to TBC BIS. Transfer ID: **${ids}** (${succeeded.length} succeeded, ${failed.length} failed).`;
+}
+
+export function createFinPilotAgent(options = {}) {
+  return new FinPilotAgent(options);
+}

@@ -1,0 +1,264 @@
+/**
+ * FinPilot HTTP + Server-Sent Events (SSE) API Server (Node.js 24+ native `node:http`).
+ * Zero external runtime dependencies.
+ *
+ * Run: cd backend && npm start
+ */
+
+import http from 'node:http';
+import { computeRiskAlertsFromBalance, createFinPilotAgent } from './agent.mjs';
+import { createLlmProvider } from './llm-provider.mjs';
+import { createTbcBisService } from './tbc-bis.mjs';
+import { DEMO_ACCOUNTS } from './tbc-demo-fixtures.mjs';
+import { createTbcTools } from './tbc-tools.mjs';
+
+export const DEFAULT_PORT = 3001;
+
+const CORS_HEADERS = Object.freeze({
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Accept',
+});
+
+export async function buildAccountsOverview(bisService, accountNumber = DEMO_ACCOUNTS.PRIMARY) {
+  const currencies = ['GEL', 'USD', 'EUR'];
+  const [balanceEntries, movementEntries] = await Promise.all([
+    Promise.all(
+      currencies.map(async (currency) => {
+        const res = await bisService.getAccountBalance({ iban: accountNumber, currency });
+        return [currency, res.data];
+      }),
+    ),
+    Promise.all(
+      currencies.map(async (currency) => {
+        const res = await bisService.getAccountMovements({
+          accountNumber,
+          accountCurrencyCode: currency,
+          pageIndex: 0,
+          pageSize: 20,
+        });
+        return res.data.movements || [];
+      }),
+    ),
+  ]);
+
+  const balances = Object.fromEntries(balanceEntries);
+  const recentMovements = movementEntries
+    .flat()
+    .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+
+  const totalsByCurrency = {};
+  for (const mov of recentMovements) {
+    if (!totalsByCurrency[mov.currency]) {
+      totalsByCurrency[mov.currency] = { inflows: 0, outflows: 0, net: 0, count: 0 };
+    }
+    const bucket = totalsByCurrency[mov.currency];
+    bucket.count += 1;
+    if (mov.debitCredit === 'Credit') bucket.inflows = Number((bucket.inflows + mov.amount).toFixed(2));
+    if (mov.debitCredit === 'Debit') bucket.outflows = Number((bucket.outflows + mov.amount).toFixed(2));
+    bucket.net = Number((bucket.inflows - bucket.outflows).toFixed(2));
+  }
+
+  const riskAlerts = Object.values(balances).flatMap((bal) => computeRiskAlertsFromBalance(bal));
+
+  return {
+    mode: bisService.getMode(),
+    accountNumber,
+    balances,
+    movementsSummary: {
+      totalMovements: recentMovements.length,
+      byCurrency: totalsByCurrency,
+    },
+    recentMovements,
+    riskAlerts,
+  };
+}
+
+function sendJson(res, statusCode, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(statusCode, {
+    ...CORS_HEADERS,
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+async function readJsonBody(req) {
+  const chunks = [];
+  let totalBytes = 0;
+  const maxBytes = 1024 * 1024; // 1 MiB
+
+  for await (const chunk of req) {
+    totalBytes += chunk.length;
+    if (totalBytes > maxBytes) {
+      const err = new Error('Request body exceeds 1 MiB limit.');
+      err.status = 413;
+      throw err;
+    }
+    chunks.push(chunk);
+  }
+
+  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    const err = new Error('Invalid JSON request body.');
+    err.status = 400;
+    throw err;
+  }
+}
+
+export function createServer({
+  bisService = createTbcBisService(),
+  toolsRegistry,
+  llmProvider = createLlmProvider(),
+  agent,
+} = {}) {
+  const resolvedTools = toolsRegistry || createTbcTools(bisService);
+  const resolvedAgent =
+    agent ||
+    createFinPilotAgent({
+      bisService,
+      toolsRegistry: resolvedTools,
+      llmProvider,
+    });
+
+  const server = http.createServer(async (req, res) => {
+    const method = req.method || 'GET';
+    const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const pathname = url.pathname;
+
+    if (method === 'OPTIONS') {
+      res.writeHead(204, CORS_HEADERS);
+      res.end();
+      return;
+    }
+
+    try {
+      // GET /api/health
+      if (method === 'GET' && pathname === '/api/health') {
+        return sendJson(res, 200, {
+          ok: true,
+          app: 'FinPilot',
+          tbcMode: bisService.getMode(),
+          llmProvider: llmProvider.provider,
+        });
+      }
+
+      // GET /api/accounts/overview
+      if (method === 'GET' && pathname === '/api/accounts/overview') {
+        const accountNumber = url.searchParams.get('accountNumber') || DEMO_ACCOUNTS.PRIMARY;
+        const overview = await buildAccountsOverview(bisService, accountNumber);
+        return sendJson(res, 200, overview);
+      }
+
+      // GET /api/tools
+      if (method === 'GET' && pathname === '/api/tools') {
+        return sendJson(res, 200, {
+          mode: bisService.getMode(),
+          tools: resolvedTools.getToolSchemas(),
+        });
+      }
+
+      // POST /api/agent/run
+      if (method === 'POST' && pathname === '/api/agent/run') {
+        const body = await readJsonBody(req);
+        if (typeof body.prompt !== 'string' || !body.prompt.trim()) {
+          return sendJson(res, 400, { error: 'prompt is required and must be a non-empty string.' });
+        }
+
+        const wantsStream =
+          body.stream === true ||
+          (typeof req.headers.accept === 'string' && req.headers.accept.includes('text/event-stream'));
+
+        if (wantsStream) {
+          res.writeHead(200, {
+            ...CORS_HEADERS,
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache',
+            Connection: 'keep-alive',
+          });
+
+          const writeSse = (eventName, data) => {
+            res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+          };
+
+          const runResult = await resolvedAgent.run({
+            prompt: body.prompt,
+            onEvent: (event) => writeSse(event.type, event),
+          });
+
+          writeSse('done', runResult);
+          res.end();
+          return;
+        }
+
+        const runResult = await resolvedAgent.run({ prompt: body.prompt });
+        return sendJson(res, 200, {
+          runId: runResult.runId,
+          status: runResult.status,
+          tbcMode: runResult.tbcMode,
+          llmProvider: runResult.llmProvider,
+          trace: runResult.trace,
+          riskAlerts: runResult.riskAlerts,
+          pendingApproval: runResult.pendingApproval,
+          reply: runResult.reply,
+        });
+      }
+
+      // GET /api/agent/runs/:runId
+      const runMatch = pathname.match(/^\/api\/agent\/runs\/([^/]+)$/);
+      if (method === 'GET' && runMatch) {
+        const runId = decodeURIComponent(runMatch[1]);
+        const run = resolvedAgent.getRun(runId);
+        if (!run) {
+          return sendJson(res, 404, { error: `Run "${runId}" not found.` });
+        }
+        return sendJson(res, 200, run);
+      }
+
+      // POST /api/agent/approvals/:approvalId
+      const approvalMatch = pathname.match(/^\/api\/agent\/approvals\/([^/]+)$/);
+      if (method === 'POST' && approvalMatch) {
+        const approvalId = decodeURIComponent(approvalMatch[1]);
+        const body = await readJsonBody(req);
+        const result = await resolvedAgent.resolveApproval(approvalId, {
+          decision: body.decision,
+          reason: body.reason,
+        });
+        return sendJson(res, 200, result);
+      }
+
+      return sendJson(res, 404, { error: `Route ${method} ${pathname} not found.` });
+    } catch (err) {
+      const status = Number.isInteger(err.status) ? err.status : 500;
+      return sendJson(res, status, {
+        error: err.message || 'Internal Server Error',
+        ...(err.code ? { code: err.code } : {}),
+        ...(err.errors ? { errors: err.errors } : {}),
+      });
+    }
+  });
+
+  server.finPilot = {
+    bisService,
+    toolsRegistry: resolvedTools,
+    llmProvider,
+    agent: resolvedAgent,
+  };
+
+  return server;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const port = Number(process.env.PORT) || DEFAULT_PORT;
+  const server = createServer();
+  server.listen(port, () => {
+    const { bisService, llmProvider } = server.finPilot;
+    console.log(
+      `FinPilot API server listening on http://localhost:${port} (tbcMode=${bisService.getMode()}, llmProvider=${llmProvider.provider})`,
+    );
+  });
+}

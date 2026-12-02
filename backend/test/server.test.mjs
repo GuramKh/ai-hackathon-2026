@@ -1,0 +1,125 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { createLlmProvider } from '../src/llm-provider.mjs';
+import { createServer } from '../src/server.mjs';
+import { createTbcBisService } from '../src/tbc-bis.mjs';
+import { createTbcClient } from '../src/tbc-client.mjs';
+import { createDemoStore } from '../src/tbc-demo-fixtures.mjs';
+
+async function startTestServer() {
+  const bisService = createTbcBisService({
+    client: createTbcClient({ mode: 'demo' }),
+    demoStore: createDemoStore(),
+  });
+  const llmProvider = createLlmProvider({ provider: 'demo' });
+  const server = createServer({ bisService, llmProvider });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  return {
+    baseUrl,
+    close: () => new Promise((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))),
+  };
+}
+
+test('GET /api/health, /api/tools, and /api/accounts/overview return expected payloads with CORS', async (t) => {
+  const { baseUrl, close } = await startTestServer();
+  t.after(close);
+
+  const healthRes = await fetch(`${baseUrl}/api/health`);
+  assert.equal(healthRes.status, 200);
+  assert.equal(healthRes.headers.get('access-control-allow-origin'), '*');
+  const health = await healthRes.json();
+  assert.deepEqual(health, {
+    ok: true,
+    app: 'FinPilot',
+    tbcMode: 'demo',
+    llmProvider: 'demo',
+  });
+
+  const toolsRes = await fetch(`${baseUrl}/api/tools`);
+  assert.equal(toolsRes.status, 200);
+  const toolsBody = await toolsRes.json();
+  assert.equal(toolsBody.mode, 'demo');
+  assert.equal(toolsBody.tools.length, 10);
+
+  const overviewRes = await fetch(`${baseUrl}/api/accounts/overview`);
+  assert.equal(overviewRes.status, 200);
+  const overview = await overviewRes.json();
+  assert.equal(overview.mode, 'demo');
+  assert.equal(overview.balances.GEL.currentBalance, 50000);
+  assert.equal(overview.balances.USD.overdraftLimit, 100000);
+  assert.equal(overview.balances.EUR.blockedAmount, 8000);
+  assert.equal(overview.riskAlerts.length, 2);
+});
+
+test('POST /api/agent/run (JSON) + GET /api/agent/runs/:runId + POST /api/agent/approvals/:id', async (t) => {
+  const { baseUrl, close } = await startTestServer();
+  t.after(close);
+
+  const runRes = await fetch(`${baseUrl}/api/agent/run`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: 'Pay 1500 GEL tax to treasury 101001000' }),
+  });
+  assert.equal(runRes.status, 200);
+  const runBody = await runRes.json();
+  assert.equal(runBody.status, 'awaiting_approval');
+  assert.ok(runBody.runId);
+  assert.ok(runBody.pendingApproval?.approvalId);
+
+  const getRunRes = await fetch(`${baseUrl}/api/agent/runs/${runBody.runId}`);
+  assert.equal(getRunRes.status, 200);
+  const fetchedRun = await getRunRes.json();
+  assert.equal(fetchedRun.runId, runBody.runId);
+  assert.equal(fetchedRun.status, 'awaiting_approval');
+
+  const approveRes = await fetch(
+    `${baseUrl}/api/agent/approvals/${runBody.pendingApproval.approvalId}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'approve', reason: 'Approved in test' }),
+    },
+  );
+  assert.equal(approveRes.status, 200);
+  const approvedBody = await approveRes.json();
+  assert.equal(approvedBody.approval.status, 'approved');
+  assert.equal(approvedBody.run.status, 'completed');
+  assert.ok(approvedBody.approval.executionResult.data.succeeded[0].transferId);
+
+  // Re-approving an already resolved approval returns 409
+  const duplicateApprove = await fetch(
+    `${baseUrl}/api/agent/approvals/${runBody.pendingApproval.approvalId}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'approve' }),
+    },
+  );
+  assert.equal(duplicateApprove.status, 409);
+});
+
+test('POST /api/agent/run streams Server-Sent Events (SSE) when stream: true', async (t) => {
+  const { baseUrl, close } = await startTestServer();
+  t.after(close);
+
+  const res = await fetch(`${baseUrl}/api/agent/run`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: 'Audit accounts and flag risks', stream: true }),
+  });
+
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type') || '', /text\/event-stream/);
+
+  const rawText = await res.text();
+  assert.match(rawText, /event: run_started/);
+  assert.match(rawText, /event: tool_call/);
+  assert.match(rawText, /event: risk_alert/);
+  assert.match(rawText, /event: assistant_message/);
+  assert.match(rawText, /event: done/);
+});

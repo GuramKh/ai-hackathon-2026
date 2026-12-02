@@ -1,0 +1,198 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { createFinPilotAgent } from '../src/agent.mjs';
+import { createLlmProvider, resolveLlmProvider } from '../src/llm-provider.mjs';
+import { createTbcBisService } from '../src/tbc-bis.mjs';
+import { createTbcClient } from '../src/tbc-client.mjs';
+import { createDemoStore } from '../src/tbc-demo-fixtures.mjs';
+
+function makeDemoAgent({ llmProvider } = {}) {
+  const bisService = createTbcBisService({
+    client: createTbcClient({ mode: 'demo' }),
+    demoStore: createDemoStore(),
+  });
+  const provider = llmProvider || createLlmProvider({ provider: 'demo' });
+  return createFinPilotAgent({ bisService, llmProvider: provider });
+}
+
+test('resolveLlmProvider falls back to demo when no API keys are provided', () => {
+  assert.equal(
+    resolveLlmProvider({ provider: '', openaiApiKey: '', anthropicApiKey: '', geminiApiKey: '' }),
+    'demo',
+  );
+  assert.equal(
+    resolveLlmProvider({ provider: 'demo', openaiApiKey: 'sk-test' }),
+    'demo',
+  );
+  assert.equal(
+    resolveLlmProvider({ provider: '', openaiApiKey: 'sk-test' }),
+    'openai',
+  );
+  assert.equal(
+    resolveLlmProvider({ provider: '', anthropicApiKey: 'sk-ant-test' }),
+    'anthropic',
+  );
+  assert.equal(
+    resolveLlmProvider({ provider: '', geminiApiKey: 'AIza-test' }),
+    'gemini',
+  );
+});
+
+test('Read-only multi-step audit (English) queries GEL/USD/EUR balances + movements and flags risks', async () => {
+  const agent = makeDemoAgent();
+  const streamedEvents = [];
+
+  const run = await agent.run({
+    prompt: 'Audit accounts and flag risks',
+    onEvent: (ev) => streamedEvents.push(ev),
+  });
+
+  assert.equal(run.status, 'completed');
+  assert.equal(run.pendingApproval, null);
+  assert.equal(run.tbcMode, 'demo');
+  assert.equal(run.llmProvider, 'demo');
+
+  const eventTypes = run.trace.map((e) => e.type);
+  assert.ok(eventTypes.includes('run_started'));
+  assert.ok(eventTypes.includes('plan'));
+  assert.ok(eventTypes.includes('tool_call'));
+  assert.ok(eventTypes.includes('tool_result'));
+  assert.ok(eventTypes.includes('risk_alert'));
+  assert.ok(eventTypes.includes('assistant_message'));
+  assert.ok(eventTypes.includes('run_completed'));
+  assert.equal(streamedEvents.length, run.trace.length);
+
+  const riskCodes = run.riskAlerts.map((a) => a.code);
+  assert.ok(riskCodes.includes('BLOCKED_FUNDS'));
+  assert.ok(riskCodes.includes('OVERDRAFT_EXPOSURE'));
+
+  assert.match(run.reply, /8,000/);
+  assert.match(run.reply, /100,000/);
+});
+
+test('Read-only multi-step audit (Georgian) returns Georgian report with EUR blocked & USD overdraft risks', async () => {
+  const agent = makeDemoAgent();
+  const run = await agent.run({ prompt: 'შეამოწმე ანგარიშები და რისკები' });
+
+  assert.equal(run.status, 'completed');
+  assert.equal(run.pendingApproval, null);
+  assert.match(run.reply, /დაბლოკილი/);
+  assert.match(run.reply, /ოვერდრაფტ/);
+  assert.equal(run.riskAlerts.length, 2);
+});
+
+test('Single Treasury transfer pauses for HITL approval and executes only on approve', async () => {
+  const agent = makeDemoAgent();
+
+  const run = await agent.run({ prompt: 'Pay 1500 GEL tax to treasury 101001000' });
+  assert.equal(run.status, 'awaiting_approval');
+  assert.ok(run.pendingApproval);
+  assert.equal(run.pendingApproval.toolName, 'import_single_transfers');
+  assert.equal(run.pendingApproval.status, 'pending');
+  assert.equal(run.pendingApproval.summary.totalAmount, 1500);
+  assert.equal(run.pendingApproval.summary.orders[0].treasuryCode, '101001000');
+
+  const extId = run.pendingApproval.args.singleTransferOrders[0].transferExternalId;
+
+  // Verify transfer has NOT been submitted to TBC demo store yet
+  await assert.rejects(
+    () => agent.bisService.getSingleTransferByExternalId({ transferExternalId: extId }),
+    /not found/i,
+  );
+
+  // Approve and execute
+  const resolved = await agent.resolveApproval(run.pendingApproval.approvalId, {
+    decision: 'approve',
+    reason: 'CFO verified tax obligation',
+  });
+
+  assert.equal(resolved.approval.status, 'approved');
+  assert.equal(resolved.run.status, 'completed');
+  assert.equal(resolved.run.pendingApproval, null);
+
+  const transferId = resolved.approval.executionResult.data.succeeded[0].transferId;
+  assert.ok(transferId);
+  assert.match(resolved.run.reply, new RegExp(transferId));
+
+  // Verify transfer now exists in TBC demo store
+  const lookup = await agent.bisService.getSingleTransferStatus({ transferId });
+  assert.equal(lookup.data.status, 'Imported');
+});
+
+test('Batch transfer pauses for HITL approval and cancels cleanly on reject', async () => {
+  const agent = makeDemoAgent();
+
+  const run = await agent.run({ prompt: 'მოამზადე ხელფასების ბეჩ გადარიცხვა' });
+  assert.equal(run.status, 'awaiting_approval');
+  assert.ok(run.pendingApproval);
+  assert.equal(run.pendingApproval.toolName, 'import_batch_transfer');
+  assert.equal(run.pendingApproval.summary.orderCount, 2);
+
+  const batchExtId = run.pendingApproval.args.batchTransferExternalId;
+
+  const rejected = await agent.resolveApproval(run.pendingApproval.approvalId, {
+    decision: 'reject',
+    reason: 'Hold payroll until Monday',
+  });
+
+  assert.equal(rejected.approval.status, 'rejected');
+  assert.equal(rejected.run.status, 'rejected');
+  assert.equal(rejected.run.pendingApproval, null);
+  assert.match(rejected.run.reply, /გაუქმდა/);
+
+  // Confirm batch was NEVER created in TBC demo store
+  await assert.rejects(
+    () => agent.bisService.getBatchTransferByExternalId({ batchTransferExternalId: batchExtId }),
+    /not found/i,
+  );
+});
+
+test('Transfer status lookup runs read-only without requiring approval', async () => {
+  const agent = makeDemoAgent();
+  const run = await agent.run({ prompt: 'Check status of DEMO-TRF-1000' });
+
+  assert.equal(run.status, 'completed');
+  assert.equal(run.pendingApproval, null);
+  assert.match(run.reply, /DEMO-TRF-1000/);
+  assert.match(run.reply, /Completed/);
+});
+
+test('Hard pre-validation blocks invalid mutating tool calls before creating an approval', async () => {
+  const badLlm = {
+    provider: 'mock-bad',
+    model: 'mock',
+    async nextTurn() {
+      return {
+        type: 'tool_calls',
+        plan: 'Attempting invalid treasury transfer',
+        toolCalls: [
+          {
+            id: 'bad-tc-1',
+            name: 'import_single_transfers',
+            args: {
+              singleTransferOrders: [
+                {
+                  transferExternalId: 'invalid-tax-1',
+                  transferType: 'TreasuryTransfer',
+                  debitAccount: 'GE29TB7777777777777777',
+                  amount: 500,
+                  currency: 'USD',
+                  treasuryCode: '123',
+                  description: 'Invalid treasury transfer',
+                },
+              ],
+            },
+          },
+        ],
+      };
+    },
+  };
+
+  const agent = makeDemoAgent({ llmProvider: badLlm });
+  const run = await agent.run({ prompt: 'Trigger invalid transfer' });
+
+  assert.equal(run.status, 'failed');
+  assert.equal(run.pendingApproval, null);
+  assert.ok(run.trace.some((e) => e.type === 'error' && e.code === 'TBC_VALIDATION_ERROR'));
+});

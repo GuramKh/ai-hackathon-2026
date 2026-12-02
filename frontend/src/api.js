@@ -1,0 +1,118 @@
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+
+function apiUrl(path) {
+  return `${API_BASE}${path}`;
+}
+
+export async function fetchHealth() {
+  const res = await fetch(apiUrl('/api/health'));
+  if (!res.ok) throw new Error(`Health check failed (${res.status})`);
+  return res.json();
+}
+
+export async function fetchAccountsOverview() {
+  const res = await fetch(apiUrl('/api/accounts/overview'));
+  if (!res.ok) throw new Error(`Accounts overview failed (${res.status})`);
+  return res.json();
+}
+
+export async function fetchTools() {
+  const res = await fetch(apiUrl('/api/tools'));
+  if (!res.ok) throw new Error(`Tools fetch failed (${res.status})`);
+  return res.json();
+}
+
+/**
+ * Stream a FinPilot agent run via POST /api/agent/run with SSE (`stream: true`).
+ */
+export async function streamAgentRun(prompt, { onEvent, onDone, signal } = {}) {
+  const res = await fetch(apiUrl('/api/agent/run'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    },
+    body: JSON.stringify({ prompt, stream: true }),
+    signal,
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(errText || `Agent run failed (${res.status})`);
+  }
+
+  if (!res.body) {
+    const json = await res.json();
+    onDone?.(json);
+    return json;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let finalRun = null;
+
+  const processFrame = (rawFrame) => {
+    const lines = rawFrame.split('\n');
+    let eventType = 'message';
+    const dataLines = [];
+
+    for (const line of lines) {
+      if (line.startsWith('event:')) {
+        eventType = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+
+    if (dataLines.length === 0) return;
+    const rawData = dataLines.join('\n');
+    let parsed;
+    try {
+      parsed = JSON.parse(rawData);
+    } catch {
+      parsed = { raw: rawData };
+    }
+
+    if (eventType === 'done') {
+      finalRun = parsed;
+      onDone?.(parsed);
+    } else {
+      onEvent?.({ type: eventType, ...parsed });
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const frames = buffer.split('\n\n');
+    buffer = frames.pop() || '';
+    for (const frame of frames) {
+      if (frame.trim()) {
+        processFrame(frame);
+      }
+    }
+  }
+
+  if (buffer.trim()) {
+    processFrame(buffer);
+  }
+
+  return finalRun;
+}
+
+export async function resolveApproval(approvalId, { decision, reason = '' }) {
+  const res = await fetch(apiUrl(`/api/agent/approvals/${encodeURIComponent(approvalId)}`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision, reason }),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Approval action failed (${res.status})`);
+  }
+  return data;
+}

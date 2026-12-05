@@ -14,10 +14,10 @@ function makeDemoTools() {
   return createTbcTools(bis);
 }
 
-test('createTbcTools exposes all 13 BIS + FX tools with accurate requiresApproval flags', () => {
+test('createTbcTools exposes all 16 BIS + FX + Solana tools with accurate requiresApproval flags', () => {
   const registry = makeDemoTools();
   assert.equal(registry.getMode(), 'demo');
-  assert.equal(registry.tools.length, 13);
+  assert.equal(registry.tools.length, 16);
 
   const schemas = registry.getToolSchemas();
   const byName = new Map(schemas.map((t) => [t.name, t]));
@@ -34,9 +34,15 @@ test('createTbcTools exposes all 13 BIS + FX tools with accurate requiresApprova
     'get_commercial_exchange_rates',
     'get_official_exchange_rates',
     'convert_currency',
+    'get_solana_treasury_balance',
+    'verify_solana_transaction',
   ];
 
-  const mutatingTools = ['import_single_transfers', 'import_batch_transfer'];
+  const mutatingTools = [
+    'import_single_transfers',
+    'import_batch_transfer',
+    'execute_solana_devnet_payout',
+  ];
 
   for (const name of readOnlyTools) {
     const tool = byName.get(name);

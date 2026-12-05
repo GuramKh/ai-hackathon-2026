@@ -33,18 +33,18 @@ test('GET /api/health, /api/tools, and /api/accounts/overview return expected pa
   assert.equal(healthRes.status, 200);
   assert.equal(healthRes.headers.get('access-control-allow-origin'), '*');
   const health = await healthRes.json();
-  assert.deepEqual(health, {
-    ok: true,
-    app: 'FinPilot',
-    tbcMode: 'demo',
-    llmProvider: 'demo',
-  });
+  assert.equal(health.ok, true);
+  assert.equal(health.app, 'FinPilot');
+  assert.equal(health.tbcMode, 'demo');
+  assert.equal(health.llmProvider, 'demo');
+  assert.equal(health.solanaCluster, 'devnet');
+  assert.ok(health.solanaMode === 'devnet' || health.solanaMode === 'demo');
 
   const toolsRes = await fetch(`${baseUrl}/api/tools`);
   assert.equal(toolsRes.status, 200);
   const toolsBody = await toolsRes.json();
   assert.equal(toolsBody.mode, 'demo');
-  assert.equal(toolsBody.tools.length, 13);
+  assert.equal(toolsBody.tools.length, 16);
 
   const overviewRes = await fetch(`${baseUrl}/api/accounts/overview`);
   assert.equal(overviewRes.status, 200);

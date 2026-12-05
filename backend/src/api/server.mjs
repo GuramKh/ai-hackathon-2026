@@ -9,6 +9,7 @@ import http from 'node:http';
 import { computeRiskAlertsFromBalance, createFinPilotAgent } from '../agent/agent.mjs';
 import { createLlmProvider } from '../agent/llm-provider.mjs';
 import { createTbcTools } from '../agent/tools.mjs';
+import { createSolanaDevnetClient } from '../integrations/solana/client.mjs';
 import { createTbcBisService } from '../integrations/tbc/bis.mjs';
 import { DEMO_ACCOUNTS } from '../integrations/tbc/demo-fixtures.mjs';
 import {
@@ -143,6 +144,7 @@ async function readJsonBody(req) {
 export function createServer({
   bisService = createTbcBisService(),
   fxService,
+  solanaClient = createSolanaDevnetClient(),
   toolsRegistry,
   llmProvider = createLlmProvider(),
   agent,
@@ -152,12 +154,13 @@ export function createServer({
     createTbcFxService({
       mode: bisService.getMode() === 'demo' && !process.env.TBC_FX_API_KEY ? 'demo' : undefined,
     });
-  const resolvedTools = toolsRegistry || createTbcTools(bisService, resolvedFx);
+  const resolvedTools = toolsRegistry || createTbcTools(bisService, resolvedFx, solanaClient);
   const resolvedAgent =
     agent ||
     createFinPilotAgent({
       bisService,
       fxService: resolvedFx,
+      solanaClient,
       toolsRegistry: resolvedTools,
       llmProvider,
     });
@@ -181,7 +184,24 @@ export function createServer({
           app: 'FinPilot',
           tbcMode: bisService.getMode(),
           llmProvider: llmProvider.provider,
+          solanaMode: solanaClient.getMode(),
+          solanaCluster: 'devnet',
         });
+      }
+
+      // GET /api/solana/overview
+      if (method === 'GET' && pathname === '/api/solana/overview') {
+        const solanaOverview = await solanaClient.getOverview();
+        return sendJson(res, 200, solanaOverview);
+      }
+
+      // POST /api/solana/airdrop
+      if (method === 'POST' && pathname === '/api/solana/airdrop') {
+        const body = await readJsonBody(req);
+        const amountSol = body.sol != null ? Number(body.sol) : 1;
+        const airdrop = await solanaClient.requestAirdrop(amountSol);
+        const overview = await solanaClient.getOverview();
+        return sendJson(res, 200, { airdrop, overview });
       }
 
       // GET /api/fx/rates
@@ -313,6 +333,7 @@ export function createServer({
   server.finPilot = {
     bisService,
     fxService: resolvedFx,
+    solanaClient,
     toolsRegistry: resolvedTools,
     llmProvider,
     agent: resolvedAgent,

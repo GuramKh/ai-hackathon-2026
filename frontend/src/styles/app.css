@@ -879,6 +879,7 @@ code {
   .fx-net-worth-group,
   .fx-rates-grid,
   .risk-banner-list,
+  .solana-strip-body,
   .workspace-grid {
     grid-template-columns: 1fr;
   }
@@ -892,3 +893,190 @@ code {
     flex-direction: column;
   }
 }
+
+/* Solana Devnet Treasury & Settlement */
+.pill-solana {
+  background: rgba(153, 69, 255, 0.16);
+  border: 1px solid rgba(20, 241, 149, 0.45);
+  color: #14f195;
+}
+
+.pill-solana .dot {
+  background: #14f195;
+  box-shadow: 0 0 8px rgba(20, 241, 149, 0.75);
+}
+
+.badge-solana {
+  background: rgba(153, 69, 255, 0.22);
+  border: 1px solid rgba(153, 69, 255, 0.5);
+  color: #d8b4fe;
+}
+
+.solana-strip {
+  margin-top: 14px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(153, 69, 255, 0.1), rgba(20, 241, 149, 0.06));
+  border: 1px solid rgba(153, 69, 255, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.solana-strip-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.solana-title-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.solana-strip-title {
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: #e9d5ff;
+}
+
+.solana-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-solana {
+  background: linear-gradient(135deg, #9945ff, #14f195);
+  color: #07131a;
+  font-weight: 700;
+  border: none;
+}
+
+.btn-solana:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.solana-strip-body {
+  display: grid;
+  grid-template-columns: 0.85fr 1.15fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.solana-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.solana-balance-value {
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: #14f195;
+  letter-spacing: -0.02em;
+}
+
+.solana-address-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.solana-address-code {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid var(--border);
+  color: #e2e8f0;
+  font-size: 0.84rem;
+}
+
+.btn-copy {
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: #cbd5e1;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-copy:hover {
+  border-color: var(--cyan);
+  color: #fff;
+}
+
+.solana-recent-txs {
+  border-top: 1px solid rgba(153, 69, 255, 0.2);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.solana-tx-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.solana-tx-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.82rem;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.solana-tx-link {
+  color: #14f195;
+  text-decoration: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+}
+
+.solana-tx-link:hover {
+  text-decoration: underline;
+}
+
+.solana-code-wrap {
+  word-break: break-all;
+  font-size: 0.8rem;
+}
+
+.solana-outcome-details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.btn-solana-explorer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #9945ff, #14f195);
+  color: #06131a;
+  font-weight: 800;
+  font-size: 0.85rem;
+  text-decoration: none;
+}
+
+.btn-solana-explorer:hover {
+  filter: brightness(1.08);
+}
+

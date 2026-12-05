@@ -6,6 +6,7 @@
 
 import { createTbcBisService } from '../integrations/tbc/bis.mjs';
 import { createTbcFxService } from '../integrations/tbc/fx.mjs';
+import { createSolanaDevnetClient } from '../integrations/solana/client.mjs';
 import {
   MAX_ADDITIONAL_DESCRIPTION_LENGTH,
   MAX_BATCH_TRANSFER_ORDERS,
@@ -91,6 +92,7 @@ export function createTbcTools(
   fxService = createTbcFxService({
     mode: bisService.getMode() === 'demo' && !process.env.TBC_FX_API_KEY ? 'demo' : undefined,
   }),
+  solanaClient = createSolanaDevnetClient(),
 ) {
   const tools = [
     {
@@ -364,6 +366,73 @@ export function createTbcTools(
         args.rateType === 'nbg'
           ? fxService.convertOfficial(args)
           : fxService.convertCommercial(args),
+    },
+    {
+      name: 'get_solana_treasury_balance',
+      category: 'solana',
+      requiresApproval: false,
+      description:
+        'Retrieve the FinPilot Solana Devnet treasury address, SOL balance, lamports, and Devnet Explorer URL (or check any valid Base58 Solana address).',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          address: {
+            type: 'string',
+            description:
+              'Optional 32-byte Base58 Solana Devnet address. Defaults to the FinPilot treasury address.',
+          },
+        },
+      },
+      execute: (args = {}) => solanaClient.getBalance(args.address),
+    },
+    {
+      name: 'verify_solana_transaction',
+      category: 'solana',
+      requiresApproval: false,
+      description:
+        'Verify a Solana Devnet transaction signature on-chain and return its confirmation status, slot, error state, and Solana Explorer Devnet URL.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['signature'],
+        properties: {
+          signature: {
+            type: 'string',
+            description: 'Base58 Solana Devnet transaction signature.',
+          },
+        },
+      },
+      execute: (args = {}) => solanaClient.verifyTransaction(args.signature),
+    },
+    {
+      name: 'execute_solana_devnet_payout',
+      category: 'solana',
+      requiresApproval: true,
+      description:
+        'Sign and broadcast a SOL payout on Solana Devnet (never mainnet) to a validated 32-byte Base58 recipient address. Requires explicit human approval before signing.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['toAddress', 'amountSol'],
+        properties: {
+          toAddress: {
+            type: 'string',
+            description: 'Recipient 32-byte Base58 Solana Devnet public key.',
+          },
+          amountSol: {
+            type: 'number',
+            exclusiveMinimum: 0,
+            description: 'Positive SOL amount to transfer on Solana Devnet.',
+          },
+          memo: {
+            type: 'string',
+            maxLength: 140,
+            description: 'Optional payout memo/reference.',
+          },
+        },
+      },
+      execute: (args = {}) => solanaClient.sendSolTransfer(args),
     },
   ];
 

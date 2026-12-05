@@ -1,9 +1,19 @@
 import React from 'react';
 import { formatMoney, localizeRiskAlert } from '../../i18n/translations.js';
+import SolanaTreasuryCard from './SolanaTreasuryCard.jsx';
 
 const CURRENCY_ORDER = ['GEL', 'USD', 'EUR'];
 
-export default function AccountCards({ overview, lang, t, onRefresh, loading }) {
+export default function AccountCards({
+  overview,
+  solana,
+  lang,
+  t,
+  onRefresh,
+  onAirdrop,
+  airdropBusy,
+  loading,
+}) {
   if (!overview) {
     return (
       <section className="panel">
@@ -138,6 +148,13 @@ export default function AccountCards({ overview, lang, t, onRefresh, loading }) 
           </div>
         </div>
       )}
+
+      <SolanaTreasuryCard
+        solana={solana}
+        t={t}
+        onAirdrop={onAirdrop}
+        airdropBusy={airdropBusy}
+      />
 
       {riskAlerts.length > 0 && (
         <div className="risk-banner-list" aria-label={t.riskAlertsTitle}>

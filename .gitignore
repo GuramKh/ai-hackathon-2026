@@ -8,6 +8,7 @@
 *.pfx
 *.crt
 *.cer
+.solana-devnet-keypair.json
 
 # Node / Frontend
 node_modules/

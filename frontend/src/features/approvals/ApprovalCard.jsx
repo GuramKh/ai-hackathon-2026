@@ -7,13 +7,15 @@ export default function ApprovalCard({ approval, t, onDecision, busy }) {
   if (!approval) return null;
 
   const summary = approval.summary || {};
+  const isSolana = approval.toolName === 'execute_solana_devnet_payout';
   const isPending = approval.status === 'pending';
   const isApproved = approval.status === 'approved';
   const isRejected = approval.status === 'rejected';
 
   const orders = summary.orders || [];
-  const primaryCurrency = summary.currencies?.[0] || orders[0]?.currency || 'GEL';
+  const primaryCurrency = isSolana ? 'SOL' : summary.currencies?.[0] || orders[0]?.currency || 'GEL';
   const executionData = approval.executionResult?.data;
+  const solanaTx = isSolana ? approval.executionResult : null;
 
   const tbcReferenceId =
     executionData?.batchTransferId ||
@@ -24,25 +26,37 @@ export default function ApprovalCard({ approval, t, onDecision, busy }) {
     ? t.statusApprovedBadge
     : isRejected
       ? t.statusRejectedBadge
-      : t.guardrailsPassed;
+      : isSolana
+        ? t.solanaGuardrailsPassed
+        : t.guardrailsPassed;
 
   const headerBadgeClass = isApproved
     ? 'badge badge-ok'
     : isRejected
       ? 'badge badge-danger'
-      : 'badge badge-cyan';
+      : isSolana
+        ? 'badge badge-solana'
+        : 'badge badge-cyan';
 
   const headerTitle = isApproved
-    ? t.approvalApprovedTitle
+    ? isSolana
+      ? t.solanaApprovalApprovedTitle
+      : t.approvalApprovedTitle
     : isRejected
       ? t.approvalRejectedTitle
-      : t.approvalTitle;
+      : isSolana
+        ? t.solanaApprovalTitle
+        : t.approvalTitle;
 
   const headerSubtitle = isApproved
-    ? t.approvalApprovedSubtitle
+    ? isSolana
+      ? t.solanaApprovalApprovedSubtitle
+      : t.approvalApprovedSubtitle
     : isRejected
       ? t.approvalRejectedSubtitle
-      : t.approvalSubtitle;
+      : isSolana
+        ? t.solanaApprovalSubtitle
+        : t.approvalSubtitle;
 
   return (
     <div
@@ -59,33 +73,60 @@ export default function ApprovalCard({ approval, t, onDecision, busy }) {
         <code className="approval-id">{approval.approvalId}</code>
       </div>
 
-      <div className="approval-grid">
-        <div>
-          <span className="field-label">{t.transferType}</span>
-          <div className="field-value">
-            {summary.batchName
-              ? `${localizeTransferType(summary.action, t)} — ${summary.batchName}`
-              : (summary.transferTypes || []).map((tt) => localizeTransferType(tt, t)).join(', ') ||
-                approval.toolName}
+      {isSolana ? (
+        <div className="approval-grid">
+          <div>
+            <span className="field-label">{t.solanaClusterLabel}</span>
+            <div className="field-value">
+              <span className="badge badge-solana">Solana Devnet</span>
+            </div>
+          </div>
+          <div>
+            <span className="field-label">{t.totalAmount}</span>
+            <div className="field-value highlight-cyan">
+              {Number(summary.amountSol ?? approval.args?.amountSol ?? 0)} SOL
+            </div>
+          </div>
+          <div>
+            <span className="field-label">{t.solanaRecipientLabel}</span>
+            <div className="field-value">
+              <code className="solana-code-wrap">{summary.toAddress || approval.args?.toAddress || '—'}</code>
+            </div>
+          </div>
+          <div>
+            <span className="field-label">{t.solanaMemoLabel}</span>
+            <div className="field-value">{summary.memo || approval.args?.memo || '—'}</div>
           </div>
         </div>
-        <div>
-          <span className="field-label">{t.totalAmount}</span>
-          <div className="field-value highlight-cyan">
-            {formatMoney(summary.totalAmount, primaryCurrency)}
+      ) : (
+        <div className="approval-grid">
+          <div>
+            <span className="field-label">{t.transferType}</span>
+            <div className="field-value">
+              {summary.batchName
+                ? `${localizeTransferType(summary.action, t)} — ${summary.batchName}`
+                : (summary.transferTypes || []).map((tt) => localizeTransferType(tt, t)).join(', ') ||
+                  approval.toolName}
+            </div>
+          </div>
+          <div>
+            <span className="field-label">{t.totalAmount}</span>
+            <div className="field-value highlight-cyan">
+              {formatMoney(summary.totalAmount, primaryCurrency)}
+            </div>
+          </div>
+          <div>
+            <span className="field-label">{t.debitIban}</span>
+            <div className="field-value">
+              <code>{summary.debitAccount || summary.debitAccounts?.[0] || '—'}</code>
+            </div>
+          </div>
+          <div>
+            <span className="field-label">{t.orderCount}</span>
+            <div className="field-value">{summary.orderCount ?? orders.length}</div>
           </div>
         </div>
-        <div>
-          <span className="field-label">{t.debitIban}</span>
-          <div className="field-value">
-            <code>{summary.debitAccount || summary.debitAccounts?.[0] || '—'}</code>
-          </div>
-        </div>
-        <div>
-          <span className="field-label">{t.orderCount}</span>
-          <div className="field-value">{summary.orderCount ?? orders.length}</div>
-        </div>
-      </div>
+      )}
 
       {orders.length > 0 && (
         <div className="approval-orders">
@@ -147,8 +188,26 @@ export default function ApprovalCard({ approval, t, onDecision, busy }) {
 
       {isApproved && (
         <div className="approval-outcome outcome-ok">
-          <strong>{t.executedBanner}</strong>
-          {tbcReferenceId && (
+          <strong>{isSolana ? t.solanaExecutedBanner : t.executedBanner}</strong>
+          {isSolana && solanaTx?.signature && (
+            <div className="solana-outcome-details">
+              <span>
+                {t.solanaSignatureLabel}:{' '}
+                <code className="solana-code-wrap">{solanaTx.signature}</code>
+              </span>
+              {solanaTx.explorerUrl && (
+                <a
+                  href={solanaTx.explorerUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-solana-explorer"
+                >
+                  {t.solanaExplorerTxLabel} ↗
+                </a>
+              )}
+            </div>
+          )}
+          {!isSolana && tbcReferenceId && (
             <span>
               {t.tbcReferenceLabel}: <code>{tbcReferenceId}</code>
             </span>

@@ -22,6 +22,25 @@ export async function fetchFxRates() {
   return res.json();
 }
 
+export async function fetchSolanaOverview() {
+  const res = await fetch(apiUrl('/api/solana/overview'));
+  if (!res.ok) throw new Error(`Solana overview failed (${res.status})`);
+  return res.json();
+}
+
+export async function requestSolanaAirdrop(sol = 1) {
+  const res = await fetch(apiUrl('/api/solana/airdrop'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sol }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Solana Devnet airdrop failed (${res.status})`);
+  }
+  return data;
+}
+
 export async function fetchTools() {
   const res = await fetch(apiUrl('/api/tools'));
   if (!res.ok) throw new Error(`Tools fetch failed (${res.status})`);

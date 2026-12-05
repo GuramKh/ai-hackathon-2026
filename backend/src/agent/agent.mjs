@@ -12,6 +12,10 @@ import { createTbcTools } from './tools.mjs';
 import { createTbcBisService } from '../integrations/tbc/bis.mjs';
 import { createTbcFxService } from '../integrations/tbc/fx.mjs';
 import {
+  createSolanaDevnetClient,
+  validateSolanaPayoutRequest,
+} from '../integrations/solana/client.mjs';
+import {
   TbcValidationError,
   validateBatchTransferRequest,
   validateSingleTransferRequest,
@@ -20,10 +24,11 @@ import {
 export const DEFAULT_MAX_STEPS = 8;
 
 const SYSTEM_PROMPT = [
-  'You are FinPilot, an autonomous AI CFO & Treasury Agent for Georgian SMEs integrated with TBC Bank BIS and TBC Exchange Rates APIs.',
+  'You are FinPilot, an autonomous AI CFO & Treasury Agent for Georgian SMEs integrated with TBC Bank BIS, TBC Exchange Rates APIs, and Solana Devnet Treasury Settlement.',
   'Always inspect balances or statuses before initiating payments.',
   'Use get_commercial_exchange_rates, get_official_exchange_rates, and convert_currency when comparing TBC commercial buy/sell spreads against NBG official rates, converting currencies, or computing consolidated GEL net worth.',
-  'Never fabricate account numbers, balances, exchange rates, or transfer IDs; rely strictly on tool results.',
+  'Use get_solana_treasury_balance, verify_solana_transaction, and execute_solana_devnet_payout for cross-border contractor settlements on Solana Devnet (never mainnet).',
+  'Never fabricate account numbers, balances, exchange rates, transfer IDs, or Solana signatures; rely strictly on tool results.',
   'Respond in the same language as the user (Georgian or English) with concise, actionable financial summaries.',
 ].join(' ');
 
@@ -93,7 +98,7 @@ export function computeRiskAlertsFromBalance(balance, { lang = 'en' } = {}) {
   return alerts;
 }
 
-function preValidateMutatingTool(toolName, args) {
+async function preValidateMutatingTool(toolName, args, { solanaClient } = {}) {
   if (toolName === 'import_single_transfers') {
     const check = validateSingleTransferRequest(args);
     if (!check.valid) {
@@ -109,10 +114,37 @@ function preValidateMutatingTool(toolName, args) {
     return validateBatchTransferRequest(args);
   }
 
+  if (toolName === 'execute_solana_devnet_payout') {
+    const balance = solanaClient ? await solanaClient.getBalance() : null;
+    const validated = validateSolanaPayoutRequest(args, {
+      availableLamports: balance ? balance.lamports : undefined,
+    });
+    return {
+      toAddress: validated.toAddress,
+      amountSol: validated.amountSol,
+      ...(validated.memo ? { memo: validated.memo } : {}),
+    };
+  }
+
   return args;
 }
 
-function buildApprovalSummary(toolName, args) {
+function buildApprovalSummary(toolName, args, { solanaClient } = {}) {
+  if (toolName === 'execute_solana_devnet_payout') {
+    return {
+      action: 'Solana Devnet Payout',
+      cluster: 'devnet',
+      fromAddress: solanaClient?.publicKey || null,
+      toAddress: args.toAddress,
+      amountSol: args.amountSol,
+      totalAmount: args.amountSol,
+      currencies: ['SOL'],
+      memo: args.memo || null,
+      orderCount: 1,
+      guardrailsPassed: true,
+    };
+  }
+
   if (toolName === 'import_single_transfers') {
     const orders = args.singleTransferOrders || [];
     const totalAmount = Number(orders.reduce((sum, o) => sum + (Number(o.amount) || 0), 0).toFixed(2));
@@ -166,6 +198,7 @@ function buildApprovalSummary(toolName, args) {
 
 export class FinPilotAgent {
   #bisService;
+  #solanaClient;
   #toolsRegistry;
   #llmProvider;
   #maxSteps;
@@ -175,23 +208,29 @@ export class FinPilotAgent {
   constructor({
     bisService = createTbcBisService(),
     fxService,
+    solanaClient = createSolanaDevnetClient(),
     toolsRegistry,
     llmProvider = createLlmProvider(),
     maxSteps = DEFAULT_MAX_STEPS,
   } = {}) {
     this.#bisService = bisService;
+    this.#solanaClient = solanaClient;
     const resolvedFx =
       fxService ||
       createTbcFxService({
         mode: bisService.getMode() === 'demo' && !process.env.TBC_FX_API_KEY ? 'demo' : undefined,
       });
-    this.#toolsRegistry = toolsRegistry || createTbcTools(bisService, resolvedFx);
+    this.#toolsRegistry = toolsRegistry || createTbcTools(bisService, resolvedFx, solanaClient);
     this.#llmProvider = llmProvider;
     this.#maxSteps = maxSteps;
   }
 
   get bisService() {
     return this.#bisService;
+  }
+
+  get solanaClient() {
+    return this.#solanaClient;
   }
 
   get toolsRegistry() {
@@ -322,11 +361,16 @@ export class FinPilotAgent {
             if (tool.requiresApproval) {
               let validatedArgs;
               try {
-                validatedArgs = preValidateMutatingTool(call.name, call.args);
+                validatedArgs = await preValidateMutatingTool(call.name, call.args, {
+                  solanaClient: this.#solanaClient,
+                });
               } catch (validationErr) {
+                const isSolana = call.name === 'execute_solana_devnet_payout';
                 const errPayload = {
                   error: validationErr.message,
-                  code: validationErr.code || 'TBC_VALIDATION_ERROR',
+                  code:
+                    validationErr.code ||
+                    (isSolana ? 'SOLANA_GUARDRAIL_BLOCKED' : 'TBC_VALIDATION_ERROR'),
                   errors: validationErr.errors || [],
                 };
                 emit('tool_result', {
@@ -336,13 +380,38 @@ export class FinPilotAgent {
                   ok: false,
                   error: errPayload,
                 });
+
+                const ka = effectiveLang === 'ka';
+                if (isSolana) {
+                  const guardrailAlert = {
+                    id: `risk-solana-guardrail-${Date.now()}`,
+                    severity: 'high',
+                    code: 'SOLANA_GUARDRAIL_BLOCKED',
+                    title: ka
+                      ? 'Solana უსაფრთხოების დაცვა: გადარიცხვა დაიბლოკა ხელმოწერამდე'
+                      : 'Solana Pre-Flight Guardrail: Unsafe Payout Blocked',
+                    message: validationErr.message,
+                    errors: errPayload.errors,
+                  };
+                  runState.riskAlerts.push(guardrailAlert);
+                  emit('risk_alert', { alert: guardrailAlert });
+                }
+
                 emit('error', {
                   message: validationErr.message,
                   code: errPayload.code,
                   errors: errPayload.errors,
                 });
+
+                const blockedReply = isSolana
+                  ? ka
+                    ? `### Solana უსაფრთხოების დაცვა — გადარიცხვა დაიბლოკა\n\nFinPilot-მა უარი თქვა Solana Devnet ტრანზაქციის ხელმოწერაზე pre-flight ვალიდაციის ჩავარდნის გამო:\n\n${(errPayload.errors.length ? errPayload.errors : [validationErr.message]).map((e) => `- ${e}`).join('\n')}\n\n**შედეგი:** ტრანზაქცია არ მოწერილა ხელზე და არ გაგზავნილა ქსელში.`
+                    : `### Solana Pre-Flight Guardrail — Unsafe Payout Blocked\n\nFinPilot refused to sign or broadcast this Solana Devnet transaction because pre-flight validation failed:\n\n${(errPayload.errors.length ? errPayload.errors : [validationErr.message]).map((e) => `- ${e}`).join('\n')}\n\n**Outcome:** No transaction was signed, no approval was queued, and treasury funds remain untouched.`
+                  : validationErr.message;
+
                 runState.status = 'failed';
-                runState.reply = validationErr.message;
+                runState.reply = blockedReply;
+                emit('assistant_message', { content: blockedReply });
                 emit('run_completed', { status: 'failed' });
                 return this.#serializeRun(runState);
               }
@@ -354,7 +423,9 @@ export class FinPilotAgent {
                 toolCallId: call.id,
                 toolName: call.name,
                 args: validatedArgs,
-                summary: buildApprovalSummary(call.name, validatedArgs),
+                summary: buildApprovalSummary(call.name, validatedArgs, {
+                  solanaClient: this.#solanaClient,
+                }),
                 status: 'pending',
                 decision: null,
                 reason: null,
@@ -368,9 +439,14 @@ export class FinPilotAgent {
               runState.status = 'awaiting_approval';
 
               const ka = effectiveLang === 'ka';
-              runState.reply = ka
-                ? `გადარიცხვა მომზადებულია და ელოდება თქვენს დადასტურებას (Approval ID: ${approvalId}).`
-                : `Transfer prepared and paused awaiting your explicit approval (Approval ID: ${approvalId}).`;
+              const isSolana = call.name === 'execute_solana_devnet_payout';
+              runState.reply = isSolana
+                ? ka
+                  ? `Solana Devnet გადახდა (${validatedArgs.amountSol} SOL → ${validatedArgs.toAddress}) მომზადებულია და ელოდება თქვენს დადასტურებას (Approval ID: ${approvalId}).`
+                  : `Solana Devnet payout (${validatedArgs.amountSol} SOL → ${validatedArgs.toAddress}) prepared and paused awaiting your explicit approval (Approval ID: ${approvalId}).`
+                : ka
+                  ? `გადარიცხვა მომზადებულია და ელოდება თქვენს დადასტურებას (Approval ID: ${approvalId}).`
+                  : `Transfer prepared and paused awaiting your explicit approval (Approval ID: ${approvalId}).`;
 
               emit('approval_required', { approval: structuredClone(approval) });
               emit('assistant_message', { content: runState.reply });
@@ -494,9 +570,14 @@ export class FinPilotAgent {
         reason: approval.reason,
       });
 
-      const reply = ka
-        ? `გადარიცხვა გაუქმდა მომხმარებლის გადაწყვეტილებით${reason ? ` (${reason})` : ''}. TBC API-ზე მოთხოვნა არ გაგზავნილა.`
-        : `Transfer rejected${reason ? ` (${reason})` : ''}. No payment was submitted to TBC BIS.`;
+      const isSolana = approval.toolName === 'execute_solana_devnet_payout';
+      const reply = isSolana
+        ? ka
+          ? `Solana Devnet გადახდა გაუქმდა მომხმარებლის გადაწყვეტილებით${reason ? ` (${reason})` : ''}. ტრანზაქცია არ მოწერილა ხელზე და არ გაგზავნილა.`
+          : `Solana Devnet payout rejected${reason ? ` (${reason})` : ''}. No transaction was signed or broadcast.`
+        : ka
+          ? `გადარიცხვა გაუქმდა მომხმარებლის გადაწყვეტილებით${reason ? ` (${reason})` : ''}. TBC API-ზე მოთხოვნა არ გაგზავნილა.`
+          : `Transfer rejected${reason ? ` (${reason})` : ''}. No payment was submitted to TBC BIS.`;
 
       if (runState) {
         runState.pendingApproval = null;
@@ -584,6 +665,18 @@ export class FinPilotAgent {
 }
 
 function formatApprovedTransferReply({ toolName, executionResult, ka }) {
+  if (toolName === 'execute_solana_devnet_payout') {
+    const tx = executionResult || {};
+    const sig = tx.signature || 'N/A';
+    const explorer = tx.explorerUrl || `https://explorer.solana.com/tx/${sig}?cluster=devnet`;
+    const status = tx.status || 'confirmed';
+    const modeTag = tx.solanaMode === 'demo' ? ' (DEMO)' : ' (DEVNET)';
+
+    return ka
+      ? `Solana Devnet გადახდა${modeTag} დადასტურდა და გაიგზავნა! **${tx.amountSol} SOL** → \`${tx.to}\` (სტატუსი: **${status}**).\n\n- **ტრანზაქციის ხელმოწერა:** \`${sig}\`\n- **Solana Explorer (Devnet):** ${explorer}`
+      : `Solana Devnet payout${modeTag} approved and broadcast! **${tx.amountSol} SOL** → \`${tx.to}\` (status: **${status}**).\n\n- **Transaction Signature:** \`${sig}\`\n- **Solana Explorer (Devnet):** ${explorer}`;
+  }
+
   const data = executionResult?.data || {};
   if (toolName === 'import_batch_transfer') {
     const batchId = data.batchTransferId || 'N/A';

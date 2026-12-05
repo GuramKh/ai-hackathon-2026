@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   fetchAccountsOverview,
   fetchHealth,
+  fetchSolanaOverview,
+  requestSolanaAirdrop,
   resolveApproval,
   streamAgentRun,
 } from './api/client.js';
@@ -17,6 +19,8 @@ export default function App() {
 
   const [health, setHealth] = useState(null);
   const [overview, setOverview] = useState(null);
+  const [solanaOverview, setSolanaOverview] = useState(null);
+  const [airdropBusy, setAirdropBusy] = useState(false);
   const [backendError, setBackendError] = useState('');
   const [loadingOverview, setLoadingOverview] = useState(false);
 
@@ -32,9 +36,14 @@ export default function App() {
   const loadDashboard = useCallback(async () => {
     setLoadingOverview(true);
     try {
-      const [h, ov] = await Promise.all([fetchHealth(), fetchAccountsOverview()]);
+      const [h, ov, sol] = await Promise.all([
+        fetchHealth(),
+        fetchAccountsOverview(),
+        fetchSolanaOverview().catch(() => null),
+      ]);
       setHealth(h);
       setOverview(ov);
+      if (sol) setSolanaOverview(sol);
       setBackendError('');
     } catch (err) {
       setBackendError(err.message || t.offlineBanner);
@@ -42,6 +51,19 @@ export default function App() {
       setLoadingOverview(false);
     }
   }, [t.offlineBanner]);
+
+  const handleSolanaAirdrop = async () => {
+    setAirdropBusy(true);
+    setBackendError('');
+    try {
+      const result = await requestSolanaAirdrop(1);
+      if (result?.overview) setSolanaOverview(result.overview);
+    } catch (err) {
+      setBackendError(err.message);
+    } finally {
+      setAirdropBusy(false);
+    }
+  };
 
   useEffect(() => {
     loadDashboard();
@@ -143,6 +165,10 @@ export default function App() {
             <span className="dot" />
             {t.tbcModeLabel}: {tbcMode}
           </span>
+          <span className="status-pill pill-solana">
+            <span className="dot" />
+            {t.solanaPillLabel}: DEVNET
+          </span>
           <span className="status-pill pill-llm">
             {t.llmLabel}: {llmProvider}
           </span>
@@ -175,9 +201,12 @@ export default function App() {
 
         <AccountCards
           overview={overview}
+          solana={solanaOverview}
           lang={lang}
           t={t}
           onRefresh={loadDashboard}
+          onAirdrop={handleSolanaAirdrop}
+          airdropBusy={airdropBusy}
           loading={loadingOverview}
         />
 

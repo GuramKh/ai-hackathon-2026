@@ -474,3 +474,39 @@ test('get_consolidated_gel_position returns exact cash net worth and available l
   assert.equal(result.availableLiquidityGel.nbgOfficial, sum('availableBalance', breakdown.nbgOfficial));
   assert.equal(result.availableLiquidityGel.tbcCommercialBuy, sum('availableBalance', breakdown.tbcCommercialBuy));
 });
+
+test('Single transfers without a debitAccount default to the primary operating IBAN', async () => {
+  const agent = makeDemoAgent({
+    llmProvider: {
+      provider: 'mock',
+      async nextTurn({ messages }) {
+        if (messages[messages.length - 1].role === 'tool') return { type: 'final', content: 'Done.' };
+        return {
+          type: 'tool_calls',
+          toolCalls: [
+            {
+              id: 'tc-tax',
+              name: 'import_single_transfers',
+              args: {
+                singleTransferOrders: [
+                  {
+                    transferExternalId: 'TXN-TAX-101001000-2026',
+                    transferType: 'TreasuryTransfer',
+                    amount: 1500,
+                    currency: 'GEL',
+                    treasuryCode: '101001000',
+                    description: 'Tax payment',
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      },
+    },
+  });
+  const run = await agent.run({ prompt: 'pay 1,500 GEL tax(Treasury 101001000)' });
+  assert.equal(run.status, 'awaiting_approval');
+  assert.ok(!run.trace.some((e) => e.code === 'TBC_VALIDATION_ERROR'));
+  assert.deepEqual(run.pendingApproval.summary.debitAccounts, ['GE48TB7873440574631292']);
+});

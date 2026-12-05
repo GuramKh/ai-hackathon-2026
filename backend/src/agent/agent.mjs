@@ -17,6 +17,7 @@ import {
 } from './paid-invoice-ledger.mjs';
 import { createTbcTools } from './tools.mjs';
 import { createTbcBisService } from '../integrations/tbc/bis.mjs';
+import { DEMO_ACCOUNTS } from '../integrations/tbc/demo-fixtures.mjs';
 import { createTbcFxService } from '../integrations/tbc/fx.mjs';
 import {
   createSolanaDevnetClient,
@@ -110,7 +111,32 @@ export function computeRiskAlertsFromBalance(balance, { lang = 'en' } = {}) {
   return alerts;
 }
 
-async function preValidateMutatingTool(toolName, args, { solanaClient } = {}) {
+const isBlank = (value) => typeof value !== 'string' || !value.trim();
+
+/**
+ * The LLM sometimes omits the sender IBAN when the user doesn't name one; default it to the
+ * primary operating account (the documented default) so the order is still shown for approval.
+ */
+function withDefaultDebitAccount(toolName, args) {
+  if (!args || typeof args !== 'object') return args;
+  if (toolName === 'import_single_transfers' && Array.isArray(args.singleTransferOrders)) {
+    return {
+      ...args,
+      singleTransferOrders: args.singleTransferOrders.map((order) =>
+        order && typeof order === 'object' && isBlank(order.debitAccount)
+          ? { ...order, debitAccount: DEMO_ACCOUNTS.PRIMARY }
+          : order,
+      ),
+    };
+  }
+  if (toolName === 'import_batch_transfer' && isBlank(args.debitAccount)) {
+    return { ...args, debitAccount: DEMO_ACCOUNTS.PRIMARY };
+  }
+  return args;
+}
+
+async function preValidateMutatingTool(toolName, rawArgs, { solanaClient } = {}) {
+  const args = withDefaultDebitAccount(toolName, rawArgs);
   if (toolName === 'import_single_transfers') {
     const check = validateSingleTransferRequest(args);
     if (!check.valid) {

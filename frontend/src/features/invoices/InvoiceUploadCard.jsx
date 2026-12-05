@@ -84,12 +84,15 @@ export default function InvoiceUploadCard({
   const fileInputRef = useRef(null);
   const dropzoneRef = useRef(null);
   const parseAbortRef = useRef(null);
+  // Set when "Pay with FinPilot" was clicked for the invoice currently shown.
+  const payRequestedRef = useRef(false);
 
   useEffect(() => {
     if (resetKey > 0) {
       // Drop any in-flight parse so its result can't reappear after the reset.
       parseAbortRef.current?.abort();
       parseAbortRef.current = null;
+      payRequestedRef.current = false;
       setParsing(false);
       setParsedResult(null);
       setFileName('');
@@ -125,6 +128,10 @@ export default function InvoiceUploadCard({
             ...prev,
             payable: false,
             alreadyPaid: status.alreadyPaid,
+            // Our own payment just went through: show success instead of the duplicate warning.
+            paidFromThisCard:
+              prev.paidFromThisCard ||
+              (payRequestedRef.current && (!prev.alreadyPaid || Boolean(prev.alreadyPaid.inProgress))),
           };
         });
       })
@@ -164,6 +171,7 @@ export default function InvoiceUploadCard({
     setFileName(file.name);
 
     parseAbortRef.current?.abort();
+    payRequestedRef.current = false;
     const controller = new AbortController();
     parseAbortRef.current = controller;
 
@@ -203,6 +211,7 @@ export default function InvoiceUploadCard({
   };
 
   const handleClear = () => {
+    payRequestedRef.current = false;
     setParsedResult(null);
     setFileName('');
     setError('');
@@ -218,6 +227,7 @@ export default function InvoiceUploadCard({
     const targetPrompt =
       lang === 'ka' ? parsedResult.suggestedPromptKa : parsedResult.suggestedPromptEn;
     if (targetPrompt) {
+      payRequestedRef.current = true;
       onPay?.(targetPrompt);
     }
   };
@@ -226,6 +236,7 @@ export default function InvoiceUploadCard({
   const risk = parsedResult?.riskHint;
   const alreadyPaid = parsedResult?.alreadyPaid || null;
   const paymentInProgress = Boolean(alreadyPaid?.inProgress);
+  const paidSuccessfully = Boolean(alreadyPaid && !paymentInProgress && parsedResult?.paidFromThisCard);
   const missingFields = Array.isArray(parsedResult?.missingFields) ? parsedResult.missingFields : [];
   const suspiciousFields = Array.isArray(parsedResult?.suspiciousFields)
     ? parsedResult.suspiciousFields
@@ -319,8 +330,16 @@ export default function InvoiceUploadCard({
                       : t.invoiceModeFallback}
                   </span>
                   {alreadyPaid ? (
-                    <span className={`risk-pill ${paymentInProgress ? 'risk-medium' : 'risk-high'}`}>
-                      {paymentInProgress ? t.invoicePaymentInProgressBadge : t.invoiceAlreadyPaidBadge}
+                    <span
+                      className={`risk-pill ${
+                        paidSuccessfully ? 'risk-low' : paymentInProgress ? 'risk-medium' : 'risk-high'
+                      }`}
+                    >
+                      {paidSuccessfully
+                        ? t.invoicePaidBadge
+                        : paymentInProgress
+                          ? t.invoicePaymentInProgressBadge
+                          : t.invoiceAlreadyPaidBadge}
                     </span>
                   ) : (
                     <span className={`risk-pill ${riskBadgeClass}`}>
@@ -370,7 +389,15 @@ export default function InvoiceUploadCard({
                 </div>
               )}
 
-              {alreadyPaid && !paymentInProgress && (
+              {paidSuccessfully && (
+                <div className="invoice-success" role="status" id={payBlockedId}>
+                  {t.invoicePaidSuccess}
+                  {alreadyPaid.paidAt && ` ${t.invoiceAlreadyPaidAt}: ${formatPaidAt(alreadyPaid.paidAt, lang)}.`}
+                  {alreadyPaid.reference != null && ` ${t.invoiceAlreadyPaidRef}: ${alreadyPaid.reference}.`}
+                </div>
+              )}
+
+              {alreadyPaid && !paymentInProgress && !paidSuccessfully && (
                 <div className="invoice-error" role="alert" id={payBlockedId}>
                   {t.invoiceAlreadyPaid}
                   {alreadyPaid.paidAt && ` ${t.invoiceAlreadyPaidAt}: ${formatPaidAt(alreadyPaid.paidAt, lang)}.`}

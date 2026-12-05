@@ -1747,6 +1747,15 @@ code {
   font-weight: 800;
 }
 
+.invoice-success {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(34, 197, 94, 0.12);
+  border: 1px solid rgba(34, 197, 94, 0.4);
+  color: #bbf7d0;
+  font-size: 0.8rem;
+}
+
 .invoice-risk-note {
   font-size: 0.76rem;
   color: var(--muted);

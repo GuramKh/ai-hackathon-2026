@@ -1270,24 +1270,95 @@ code {
   gap: 8px;
 }
 
+.history-selection-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.history-selection-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.history-sel-btn {
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 4px 8px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.history-sel-btn:hover:not(:disabled) {
+  border-color: var(--cyan);
+  background: rgba(0, 174, 239, 0.1);
+}
+
+.history-sel-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.history-sel-count {
+  font-size: 0.72rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 .history-item {
   width: 100%;
-  text-align: left;
   background: var(--surface-elevated);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 10px 12px;
   color: var(--text);
-  cursor: pointer;
   display: flex;
-  flex-direction: column;
-  gap: 5px;
+  align-items: stretch;
+  gap: 0;
+  overflow: hidden;
 }
 
 .history-item:hover,
 .history-item.active {
   border-color: var(--cyan);
   background: rgba(0, 174, 239, 0.08);
+}
+
+.history-checkbox-wrap {
+  display: flex;
+  align-items: flex-start;
+  padding: 12px 4px 12px 10px;
+  cursor: pointer;
+}
+
+.history-checkbox {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--cyan);
+  cursor: pointer;
+  margin: 2px 0 0;
+}
+
+.history-item-main {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: transparent;
+  border: none;
+  padding: 10px 12px 10px 6px;
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 
 .history-item-meta {

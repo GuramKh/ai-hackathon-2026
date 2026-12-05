@@ -32,6 +32,9 @@ export const COPY = {
     historyEmpty: 'No saved runs yet. Execute a command or demo chip to record history.',
     historyClearButton: 'Clear History',
     historyExportButton: 'Export Audit Log (JSON)',
+    historySelectAll: 'Select All',
+    historyDeselectAll: 'Deselect All',
+    historySelectedLabel: 'selected',
     historyCloseLabel: 'Close history drawer',
     historyEventsLabel: 'events',
     historyStatuses: {
@@ -233,6 +236,9 @@ export const COPY = {
     historyEmpty: 'შენახული გაშვებები ჯერ არ არის. გაუშვით ბრძანება ან დემო სცენარი.',
     historyClearButton: 'ისტორიის გასუფთავება',
     historyExportButton: 'აუდიტის ლოგის ექსპორტი (JSON)',
+    historySelectAll: 'ყველას მონიშვნა',
+    historyDeselectAll: 'მონიშვნის მოხსნა',
+    historySelectedLabel: 'მონიშნული',
     historyCloseLabel: 'ისტორიის დახურვა',
     historyEventsLabel: 'მოვლენა',
     historyStatuses: {

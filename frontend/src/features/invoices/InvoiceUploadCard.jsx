@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { parseInvoice } from '../../api/client.js';
 
 const EXTENSION_MIME_MAP = {
@@ -43,7 +43,14 @@ function formatInvoiceAmount(amount, currency) {
   return currency ? `${formatted} ${currency}` : formatted;
 }
 
-export default function InvoiceUploadCard({ lang, t, onPay, disabled = false }) {
+export default function InvoiceUploadCard({
+  lang,
+  t,
+  onPay,
+  onNewInvoice,
+  resetKey = 0,
+  disabled = false,
+}) {
   const [expanded, setExpanded] = useState(true);
   const [dragging, setDragging] = useState(false);
   const [parsing, setParsing] = useState(false);
@@ -51,6 +58,17 @@ export default function InvoiceUploadCard({ lang, t, onPay, disabled = false }) 
   const [fileName, setFileName] = useState('');
   const [parsedResult, setParsedResult] = useState(null);
   const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    if (resetKey > 0) {
+      setParsedResult(null);
+      setFileName('');
+      setError('');
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
+  }, [resetKey]);
 
   const handleFile = async (file) => {
     if (!file || parsing) return;
@@ -60,9 +78,11 @@ export default function InvoiceUploadCard({ lang, t, onPay, disabled = false }) 
       return;
     }
 
+    onNewInvoice?.();
     setExpanded(true);
     setParsing(true);
     setError('');
+    setParsedResult(null);
     setFileName(file.name);
 
     try {

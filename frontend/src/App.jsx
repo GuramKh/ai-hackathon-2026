@@ -48,6 +48,7 @@ export default function App() {
   const [runHistory, setRunHistory] = useState(loadSavedHistory);
   const [activeRunId, setActiveRunId] = useState(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [invoiceResetKey, setInvoiceResetKey] = useState(0);
 
   const abortRef = useRef(null);
   const activeRunIdRef = useRef(null);
@@ -103,9 +104,25 @@ export default function App() {
     loadDashboard();
   }, [loadDashboard]);
 
-  const executePrompt = async (inputPrompt) => {
+  const handleNewInvoice = useCallback(() => {
+    abortRef.current?.abort();
+    setIsRunning(false);
+    setPrompt('');
+    setEvents([]);
+    setReply('');
+    setActiveApproval(null);
+    setActiveRunId(null);
+    activeRunIdRef.current = null;
+    setBackendError('');
+  }, []);
+
+  const executePrompt = async (inputPrompt, { keepInvoice = false } = {}) => {
     const cleaned = inputPrompt.trim();
     if (!cleaned || isRunning) return;
+
+    if (!keepInvoice) {
+      setInvoiceResetKey((k) => k + 1);
+    }
 
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -272,6 +289,7 @@ export default function App() {
     setActiveApproval(run.activeApproval || null);
     setEvents(Array.isArray(run.events) ? run.events : []);
     setBackendError('');
+    setInvoiceResetKey((k) => k + 1);
     setDrawerOpen(false);
   };
 
@@ -406,7 +424,9 @@ export default function App() {
           <InvoiceUploadCard
             lang={lang}
             t={t}
-            onPay={executePrompt}
+            resetKey={invoiceResetKey}
+            onNewInvoice={handleNewInvoice}
+            onPay={(p) => executePrompt(p, { keepInvoice: true })}
             disabled={isRunning}
           />
         </section>

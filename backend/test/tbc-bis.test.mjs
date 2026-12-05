@@ -204,3 +204,71 @@ test('Live mode routes to exact TBC BIS paths, query params, and OAuth scopes', 
   assert.equal(parsedUrl.searchParams.get('PageIndex'), '0');
   assert.equal(parsedUrl.searchParams.get('PageSize'), '10');
 });
+
+test('Live mode POST /bab/v1/transfers/single sends flat polymorphic payload with transferType first and handles partial failures', async () => {
+  const requests = [];
+  const mockFetch = async (url, options) => {
+    requests.push({ url, method: options.method, body: options.body });
+    if (url.endsWith('/oauth/token')) {
+      return new Response(
+        JSON.stringify({ access_token: 'live-tok', token_type: 'Bearer', expires_in: 3600 }),
+        { status: 200 },
+      );
+    }
+    const parsed = JSON.parse(options.body);
+    if (parsed.transferExternalId === 'live-fail-2') {
+      return new Response(JSON.stringify({ title: 'Insufficient funds', status: 400 }), {
+        status: 400,
+      });
+    }
+    return new Response(JSON.stringify({ transferId: 'tbc-live-901', status: 'Imported' }), {
+      status: 201,
+    });
+  };
+
+  const client = createTbcClient({
+    clientId: 'real-id',
+    clientSecret: 'real-secret',
+    mode: '',
+    fetchImpl: mockFetch,
+  });
+  const bis = createTbcBisService({ client });
+
+  const res = await bis.importSingleTransfers({
+    singleTransferOrders: [
+      {
+        transferExternalId: 'live-ok-1',
+        transferType: 'TreasuryTransfer',
+        debitAccount: DEMO_ACCOUNTS.TRANSFER_A,
+        amount: 250,
+        currency: 'GEL',
+        treasuryCode: '101001000',
+        description: 'Live tax test',
+      },
+      {
+        transferExternalId: 'live-fail-2',
+        transferType: 'TreasuryTransfer',
+        debitAccount: DEMO_ACCOUNTS.TRANSFER_A,
+        amount: 99999,
+        currency: 'GEL',
+        treasuryCode: '101001000',
+        description: 'Will fail remotely',
+      },
+    ],
+  });
+
+  assert.equal(res.mode, 'live');
+  assert.equal(res.data.status, 207);
+  assert.equal(res.data.succeeded.length, 1);
+  assert.equal(res.data.succeeded[0].transferId, 'tbc-live-901');
+  assert.equal(res.data.failed.length, 1);
+  assert.equal(res.data.failed[0].transferExternalId, 'live-fail-2');
+  assert.equal(res.data.failed[0].status, 'Failed');
+
+  // Verify flat root object (not wrapped in singleTransferOrders) with transferType as FIRST key
+  const transferReqs = requests.filter((r) => r.url.endsWith('/bab/v1/transfers/single'));
+  assert.equal(transferReqs.length, 2);
+  const firstKeys = Object.keys(JSON.parse(transferReqs[0].body));
+  assert.equal(firstKeys[0], 'transferType');
+  assert.ok(!('singleTransferOrders' in JSON.parse(transferReqs[0].body)));
+});

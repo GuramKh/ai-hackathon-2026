@@ -5,8 +5,9 @@ function truncateAddress(addr) {
   return `${addr.slice(0, 6)}…${addr.slice(-6)}`;
 }
 
-export default function SolanaTreasuryCard({ solana, t, onAirdrop, airdropBusy }) {
+export default function SolanaTreasuryCard({ solana, t }) {
   const [copied, setCopied] = useState(false);
+  const [faucetHintVisible, setFaucetHintVisible] = useState(false);
 
   if (!solana) return null;
 
@@ -23,6 +24,19 @@ export default function SolanaTreasuryCard({ solana, t, onAirdrop, airdropBusy }
     } catch {
       // Ignore clipboard failure in non-HTTPS contexts
     }
+  };
+
+  const handleOpenFaucet = async () => {
+    if (solana.address) {
+      try {
+        await navigator.clipboard?.writeText(solana.address);
+      } catch {
+        // Best-effort clipboard copy
+      }
+      setFaucetHintVisible(true);
+      setTimeout(() => setFaucetHintVisible(false), 3500);
+    }
+    window.open('https://faucet.solana.com', '_blank', 'noopener,noreferrer');
   };
 
   return (
@@ -47,16 +61,17 @@ export default function SolanaTreasuryCard({ solana, t, onAirdrop, airdropBusy }
               {t.solanaExplorerAddressLabel} ↗
             </a>
           )}
-          <button
-            type="button"
-            className="btn btn-solana"
-            onClick={onAirdrop}
-            disabled={airdropBusy}
-          >
-            {airdropBusy ? t.solanaAirdropBusy : t.solanaAirdropButton}
+          <button type="button" className="btn btn-solana" onClick={handleOpenFaucet}>
+            {t.solanaFaucetButton}
           </button>
         </div>
       </div>
+
+      {faucetHintVisible && (
+        <div className="fx-metric-sub" role="status">
+          {t.solanaFaucetCopiedHint}
+        </div>
+      )}
 
       <div className="solana-strip-body">
         <div className="solana-metric">

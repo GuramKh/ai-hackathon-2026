@@ -137,7 +137,7 @@ cd frontend && npm install && npm run dev
 
 ### 3. Run Tests & Production Build
 ```bash
-cd backend && npm test          # 44/44 unit & integration tests (node --test)
+cd backend && npm test          # 45/45 unit & integration tests (node --test)
 cd frontend && npm run build    # Vite production bundle
 ```
 
@@ -147,7 +147,6 @@ cd frontend && npm run build    # Vite production bundle
 
 > **Live Devnet Proof (Superteam Georgia Track):**
 > - **Cluster:** Solana Devnet (`https://api.devnet.solana.com`)
-> - **Treasury Address:** `_<paste Devnet treasury address after live demo run>_`
-> - **Transaction Signature:** `_<paste verified Devnet tx signature>_`
-> - **Solana Explorer Link:** `https://explorer.solana.com/tx/<SIGNATURE>?cluster=devnet`
+> - **Devnet Treasury Wallet:** `576JXBagY3kRufRFnaNY6UAEvCKBZfkKbT9sZ3711nt` — [View Wallet on Solana Explorer ↗](https://explorer.solana.com/address/576JXBagY3kRufRFnaNY6UAEvCKBZfkKbT9sZ3711nt?cluster=devnet)
+> - **Verified Payout TX (`0.01 SOL`, slot `529696995`, status `finalized`):** `4UpA2jo9DkR7hUWCcoAeTtRPDvJKKgXEPnp3nUHi7DtCsnHeKLYF16y67MuEcGXtCrj3y3v5mX2e9KLpEe7uxY2V` — [View Transaction on Solana Explorer ↗](https://explorer.solana.com/tx/4UpA2jo9DkR7hUWCcoAeTtRPDvJKKgXEPnp3nUHi7DtCsnHeKLYF16y67MuEcGXtCrj3y3v5mX2e9KLpEe7uxY2V?cluster=devnet)
 

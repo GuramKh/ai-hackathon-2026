@@ -194,7 +194,13 @@ export default function App() {
       <main className="main-content">
         {backendError && (
           <div className="alert-error" role="alert">
-            <strong>{t.offlineBanner}</strong>
+            <strong>
+              {/failed to fetch|networkerror|network request failed|load failed|unreachable|econnrefused/i.test(
+                String(backendError),
+              )
+                ? t.offlineBanner
+                : t.requestErrorBanner}
+            </strong>
             <span>{backendError}</span>
           </div>
         )}

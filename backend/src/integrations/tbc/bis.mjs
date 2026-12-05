@@ -149,16 +149,40 @@ export class TbcBisService {
       };
     }
 
-    const remoteResult = this.#client.isDemo()
-      ? this.#demoStore.importSingleTransfers(validOrders)
-      : await this.#client.request('/bab/v1/transfers/single', {
-          method: 'POST',
-          scopes: 'bab_transfers',
-          body: { singleTransferOrders: validOrders },
-        });
+    let succeeded = [];
+    let remoteFailed = [];
 
-    const succeeded = Array.isArray(remoteResult?.succeeded) ? remoteResult.succeeded : [];
-    const remoteFailed = Array.isArray(remoteResult?.failed) ? remoteResult.failed : [];
+    if (this.#client.isDemo()) {
+      const remoteResult = this.#demoStore.importSingleTransfers(validOrders);
+      succeeded = Array.isArray(remoteResult?.succeeded) ? remoteResult.succeeded : [];
+      remoteFailed = Array.isArray(remoteResult?.failed) ? remoteResult.failed : [];
+    } else {
+      for (const order of validOrders) {
+        const { transferType, ...rest } = order;
+        const payload = { transferType, ...rest };
+        try {
+          const result = await this.#client.request('/bab/v1/transfers/single', {
+            method: 'POST',
+            scopes: 'bab_transfers',
+            body: payload,
+          });
+          succeeded.push({
+            transferExternalId: order.transferExternalId,
+            transferType: order.transferType,
+            ...(result && typeof result === 'object' ? result : { result }),
+          });
+        } catch (err) {
+          remoteFailed.push({
+            transferExternalId: order.transferExternalId,
+            transferType: order.transferType,
+            status: 'Failed',
+            httpStatus: err?.status || 500,
+            error: err?.message || 'Single transfer request failed',
+            details: err?.details || null,
+          });
+        }
+      }
+    }
 
     return {
       mode: this.mode,

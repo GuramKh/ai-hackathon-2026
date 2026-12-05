@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node --env-file-if-exists=../.env src/api/server.mjs",
-    "dev": "node --watch --env-file-if-exists=../.env src/api/server.mjs",
+    "start": "node --use-system-ca --env-file-if-exists=../.env src/api/server.mjs",
+    "dev": "node --use-system-ca --watch --env-file-if-exists=../.env src/api/server.mjs",
     "test": "node --test",
-    "test:tbc-auth": "node --env-file=../.env src/integrations/tbc/client.mjs"
+    "test:tbc-auth": "node --use-system-ca --env-file=../.env src/integrations/tbc/client.mjs"
   }
 }

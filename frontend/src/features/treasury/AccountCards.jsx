@@ -1,5 +1,5 @@
 import React from 'react';
-import { formatMoney, localizeRiskAlert } from '../i18n.js';
+import { formatMoney, localizeRiskAlert } from '../../i18n/translations.js';
 
 const CURRENCY_ORDER = ['GEL', 'USD', 'EUR'];
 
@@ -15,7 +15,10 @@ export default function AccountCards({ overview, lang, t, onRefresh, loading }) 
     );
   }
 
-  const { accountNumber, balances = {}, riskAlerts = [], recentMovements = [] } = overview;
+  const { accountNumber, balances = {}, riskAlerts = [], recentMovements = [], fx } = overview;
+  const fxMode = (fx?.fxMode || 'demo').toUpperCase();
+  const consolidated = fx?.consolidatedGel;
+  const spreadSummary = Array.isArray(fx?.spreadSummary) ? fx.spreadSummary : [];
 
   return (
     <section className="panel">
@@ -69,6 +72,72 @@ export default function AccountCards({ overview, lang, t, onRefresh, loading }) 
           );
         })}
       </div>
+
+      {fx && consolidated && (
+        <div className="fx-strip" aria-label={t.fxStripTitle}>
+          <div className="fx-strip-header">
+            <span className="fx-strip-title">{t.fxStripTitle}</span>
+            <span className={`status-pill ${fxMode === 'LIVE' ? 'pill-live' : 'pill-demo'}`}>
+              <span className="dot" />
+              {t.fxModeLabel}: {fxMode}
+            </span>
+          </div>
+
+          <div className="fx-strip-body">
+            <div className="fx-net-worth-group">
+              <div className="fx-metric">
+                <span className="field-label">{t.consolidatedCurrent}</span>
+                <div className="fx-metric-value">
+                  {formatMoney(consolidated.byCommercialBuy?.currentBalance, 'GEL')}
+                </div>
+                <span className="fx-metric-sub">
+                  {t.tbcBuyBasis} · {t.nbgBasis}:{' '}
+                  {formatMoney(consolidated.byOfficialRate?.currentBalance, 'GEL')}
+                </span>
+              </div>
+              <div className="fx-metric">
+                <span className="field-label">{t.consolidatedAvailable}</span>
+                <div className="fx-metric-value fx-metric-cyan">
+                  {formatMoney(consolidated.byCommercialBuy?.availableBalance, 'GEL')}
+                </div>
+                <span className="fx-metric-sub">
+                  {t.tbcBuyBasis} · {t.nbgBasis}:{' '}
+                  {formatMoney(consolidated.byOfficialRate?.availableBalance, 'GEL')}
+                </span>
+              </div>
+            </div>
+
+            {spreadSummary.length > 0 && (
+              <div className="fx-rates-grid">
+                {spreadSummary.map((rate) => (
+                  <div key={rate.currency} className="fx-rate-card">
+                    <div className="fx-rate-head">
+                      <strong>{rate.currency}/GEL</strong>
+                      <span className="fx-spread-badge">
+                        {t.spreadLabel}: {Number(rate.spread).toFixed(4)}
+                      </span>
+                    </div>
+                    <div className="fx-rate-values">
+                      <span>
+                        {t.tbcBuyLabel}: <strong>{Number(rate.buy).toFixed(4)}</strong>
+                      </span>
+                      <span>
+                        {t.tbcSellLabel}: <strong>{Number(rate.sell).toFixed(4)}</strong>
+                      </span>
+                      <span>
+                        {t.nbgOfficialLabel}:{' '}
+                        <strong>
+                          {rate.official != null ? Number(rate.official).toFixed(4) : '—'}
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {riskAlerts.length > 0 && (
         <div className="risk-banner-list" aria-label={t.riskAlertsTitle}>

@@ -16,6 +16,12 @@ export async function fetchAccountsOverview() {
   return res.json();
 }
 
+export async function fetchFxRates() {
+  const res = await fetch(apiUrl('/api/fx/rates'));
+  if (!res.ok) throw new Error(`FX rates failed (${res.status})`);
+  return res.json();
+}
+
 export async function fetchTools() {
   const res = await fetch(apiUrl('/api/tools'));
   if (!res.ok) throw new Error(`Tools fetch failed (${res.status})`);

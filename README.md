@@ -4,8 +4,13 @@ Starter workspace for building an **Agentic AI** solution with optional **TBC Ba
 
 ## Structure
 - `.github/skills/tbc-api/SKILL.md` — TBC Bank AI documentation skill for Copilot/agents
-- `backend/` — Node 24+ (or Python 3.12+) agent & TBC API tool layer (`src/tbc-client.mjs` ready for BIS OAuth testing)
-- `frontend/` — Demo web UI (Vite / React / Next.js)
+- `backend/` — Node 24+ zero-dependency FinPilot API, agent, and TBC integration layer:
+  - `src/api/server.mjs` — HTTP + SSE API server (`/api/accounts/overview`, `/api/fx/rates`, `/api/agent/*`)
+  - `src/agent/` — `agent.mjs`, `llm-provider.mjs`, `tools.mjs` (HITL orchestrator & 13 BIS + FX tools)
+  - `src/integrations/tbc/` — `client.mjs`, `bis.mjs`, `fx.mjs`, `validators.mjs`, `demo-fixtures.mjs`, `index.mjs`
+- `frontend/` — React + Vite FinPilot CFO dashboard:
+  - `src/api/client.js`, `src/i18n/translations.js`, `src/styles/app.css`
+  - `src/features/treasury/` (`AccountCards.jsx`), `src/features/agent/` (`TraceTimeline.jsx`, `MarkdownSummary.jsx`), `src/features/approvals/` (`ApprovalCard.jsx`)
 - `docs/TBC_API_CHEATSHEET.md` — Quick reference for TBC Sandbox URLs, scopes, and caveats
 
 ## Quick Start

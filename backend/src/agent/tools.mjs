@@ -4,7 +4,8 @@
  * `requiresApproval` safety flags, and `execute(args)` handlers.
  */
 
-import { createTbcBisService } from './tbc-bis.mjs';
+import { createTbcBisService } from '../integrations/tbc/bis.mjs';
+import { createTbcFxService } from '../integrations/tbc/fx.mjs';
 import {
   MAX_ADDITIONAL_DESCRIPTION_LENGTH,
   MAX_BATCH_TRANSFER_ORDERS,
@@ -12,7 +13,7 @@ import {
   MAX_SINGLE_TRANSFER_ORDERS,
   SUPPORTED_CHARGE_DETAILS,
   SUPPORTED_TRANSFER_TYPES,
-} from './tbc-validators.mjs';
+} from '../integrations/tbc/validators.mjs';
 
 const TRANSFER_ORDER_ITEM_SCHEMA = {
   type: 'object',
@@ -85,7 +86,12 @@ const TRANSFER_ORDER_ITEM_SCHEMA = {
   },
 };
 
-export function createTbcTools(bisService = createTbcBisService()) {
+export function createTbcTools(
+  bisService = createTbcBisService(),
+  fxService = createTbcFxService({
+    mode: bisService.getMode() === 'demo' && !process.env.TBC_FX_API_KEY ? 'demo' : undefined,
+  }),
+) {
   const tools = [
     {
       name: 'get_account_balance',
@@ -278,6 +284,86 @@ export function createTbcTools(bisService = createTbcBisService()) {
         },
       },
       execute: (args) => bisService.getBatchTransferByExternalId(args),
+    },
+    {
+      name: 'get_commercial_exchange_rates',
+      category: 'fx',
+      requiresApproval: false,
+      description:
+        'Retrieve TBC Bank commercial buy and sell exchange rates against GEL for requested currencies (e.g. USD, EUR).',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          currencies: {
+            type: 'array',
+            items: { type: 'string', pattern: '^[A-Z]{3}$' },
+            description: 'Optional list of 3-letter ISO currency codes (defaults to ["USD", "EUR"]).',
+          },
+        },
+      },
+      execute: (args) => fxService.getCommercialRates(args),
+    },
+    {
+      name: 'get_official_exchange_rates',
+      category: 'fx',
+      requiresApproval: false,
+      description:
+        'Retrieve National Bank of Georgia (NBG) official exchange rates against GEL for requested currencies and optional date.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          currencies: {
+            type: 'array',
+            items: { type: 'string', pattern: '^[A-Z]{3}$' },
+            description: 'Optional list of 3-letter ISO currency codes (defaults to ["USD", "EUR"]).',
+          },
+          date: {
+            type: 'string',
+            description: 'Optional ISO date (YYYY-MM-DD) for historical NBG rates.',
+          },
+        },
+      },
+      execute: (args) => fxService.getOfficialRates(args),
+    },
+    {
+      name: 'convert_currency',
+      category: 'fx',
+      requiresApproval: false,
+      description:
+        'Convert an amount between two currencies using either TBC commercial rates ("commercial") or NBG official rates ("nbg").',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['amount', 'from', 'to'],
+        properties: {
+          amount: {
+            type: 'number',
+            exclusiveMinimum: 0,
+            description: 'Positive amount to convert.',
+          },
+          from: {
+            type: 'string',
+            pattern: '^[A-Z]{3}$',
+            description: '3-letter source ISO currency code (e.g. USD, EUR, GEL).',
+          },
+          to: {
+            type: 'string',
+            pattern: '^[A-Z]{3}$',
+            description: '3-letter target ISO currency code (e.g. GEL, USD, EUR).',
+          },
+          rateType: {
+            type: 'string',
+            enum: ['commercial', 'nbg'],
+            description: 'Rate source: "commercial" (default, TBC Bank) or "nbg" (National Bank of Georgia official).',
+          },
+        },
+      },
+      execute: (args = {}) =>
+        args.rateType === 'nbg'
+          ? fxService.convertOfficial(args)
+          : fxService.convertCommercial(args),
     },
   ];
 

@@ -10,7 +10,7 @@ import {
   TbcValidationError,
   validateBatchTransferRequest,
   validateSingleTransferRequest,
-} from '../src/tbc-validators.mjs';
+} from '../src/integrations/tbc/validators.mjs';
 
 function makeValidOrder(overrides = {}) {
   return {

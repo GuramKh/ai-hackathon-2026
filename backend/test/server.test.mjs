@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createLlmProvider } from '../src/llm-provider.mjs';
-import { createServer } from '../src/server.mjs';
-import { createTbcBisService } from '../src/tbc-bis.mjs';
-import { createTbcClient } from '../src/tbc-client.mjs';
-import { createDemoStore } from '../src/tbc-demo-fixtures.mjs';
+import { createLlmProvider } from '../src/agent/llm-provider.mjs';
+import { createServer } from '../src/api/server.mjs';
+import { createTbcBisService } from '../src/integrations/tbc/bis.mjs';
+import { createTbcClient } from '../src/integrations/tbc/client.mjs';
+import { createDemoStore } from '../src/integrations/tbc/demo-fixtures.mjs';
 
 async function startTestServer() {
   const bisService = createTbcBisService({
@@ -44,7 +44,7 @@ test('GET /api/health, /api/tools, and /api/accounts/overview return expected pa
   assert.equal(toolsRes.status, 200);
   const toolsBody = await toolsRes.json();
   assert.equal(toolsBody.mode, 'demo');
-  assert.equal(toolsBody.tools.length, 10);
+  assert.equal(toolsBody.tools.length, 13);
 
   const overviewRes = await fetch(`${baseUrl}/api/accounts/overview`);
   assert.equal(overviewRes.status, 200);

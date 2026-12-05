@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createFinPilotAgent } from '../src/agent.mjs';
-import { createLlmProvider, resolveLlmProvider } from '../src/llm-provider.mjs';
-import { createTbcBisService } from '../src/tbc-bis.mjs';
-import { createTbcClient } from '../src/tbc-client.mjs';
-import { createDemoStore } from '../src/tbc-demo-fixtures.mjs';
+import { createFinPilotAgent } from '../src/agent/agent.mjs';
+import { createLlmProvider, resolveLlmProvider } from '../src/agent/llm-provider.mjs';
+import { createTbcBisService } from '../src/integrations/tbc/bis.mjs';
+import { createTbcClient } from '../src/integrations/tbc/client.mjs';
+import { createDemoStore } from '../src/integrations/tbc/demo-fixtures.mjs';
 
 function makeDemoAgent({ llmProvider } = {}) {
   const bisService = createTbcBisService({

@@ -6,7 +6,7 @@ import {
   TbcApiError,
   createTbcClient,
   resolveTbcMode,
-} from '../src/tbc-client.mjs';
+} from '../src/integrations/tbc/client.mjs';
 
 test('resolveTbcMode selects demo when TBC_MODE=demo or credentials are missing/placeholder', () => {
   assert.equal(resolveTbcMode({ mode: 'demo', clientId: 'real-id', clientSecret: 'real-secret' }), 'demo');

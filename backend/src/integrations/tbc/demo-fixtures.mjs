@@ -3,7 +3,7 @@
  * Mirrors TBC Sandbox test accounts, balances, movements, statements, and transfer endpoints.
  */
 
-import { TbcApiError } from './tbc-client.mjs';
+import { TbcApiError } from './client.mjs';
 
 export const DEMO_ACCOUNTS = Object.freeze({
   PRIMARY: 'GE48TB7873440574631292',

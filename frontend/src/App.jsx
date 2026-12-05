@@ -4,12 +4,12 @@ import {
   fetchHealth,
   resolveApproval,
   streamAgentRun,
-} from './api.js';
-import AccountCards from './components/AccountCards.jsx';
-import ApprovalCard from './components/ApprovalCard.jsx';
-import MarkdownSummary from './components/MarkdownSummary.jsx';
-import TraceTimeline from './components/TraceTimeline.jsx';
-import { COPY } from './i18n.js';
+} from './api/client.js';
+import AccountCards from './features/treasury/AccountCards.jsx';
+import ApprovalCard from './features/approvals/ApprovalCard.jsx';
+import MarkdownSummary from './features/agent/MarkdownSummary.jsx';
+import TraceTimeline from './features/agent/TraceTimeline.jsx';
+import { COPY } from './i18n/translations.js';
 
 export default function App() {
   const [lang, setLang] = useState('en');

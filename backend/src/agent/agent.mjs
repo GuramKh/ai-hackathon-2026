@@ -8,20 +8,22 @@
 
 import crypto from 'node:crypto';
 import { createLlmProvider, isGeorgianText } from './llm-provider.mjs';
-import { createTbcBisService } from './tbc-bis.mjs';
-import { createTbcTools } from './tbc-tools.mjs';
+import { createTbcTools } from './tools.mjs';
+import { createTbcBisService } from '../integrations/tbc/bis.mjs';
+import { createTbcFxService } from '../integrations/tbc/fx.mjs';
 import {
   TbcValidationError,
   validateBatchTransferRequest,
   validateSingleTransferRequest,
-} from './tbc-validators.mjs';
+} from '../integrations/tbc/validators.mjs';
 
 export const DEFAULT_MAX_STEPS = 8;
 
 const SYSTEM_PROMPT = [
-  'You are FinPilot, an autonomous AI CFO & Treasury Agent for Georgian SMEs integrated with TBC Bank BIS.',
+  'You are FinPilot, an autonomous AI CFO & Treasury Agent for Georgian SMEs integrated with TBC Bank BIS and TBC Exchange Rates APIs.',
   'Always inspect balances or statuses before initiating payments.',
-  'Never fabricate account numbers, balances, or transfer IDs; rely strictly on tool results.',
+  'Use get_commercial_exchange_rates, get_official_exchange_rates, and convert_currency when comparing TBC commercial buy/sell spreads against NBG official rates, converting currencies, or computing consolidated GEL net worth.',
+  'Never fabricate account numbers, balances, exchange rates, or transfer IDs; rely strictly on tool results.',
   'Respond in the same language as the user (Georgian or English) with concise, actionable financial summaries.',
 ].join(' ');
 
@@ -172,12 +174,18 @@ export class FinPilotAgent {
 
   constructor({
     bisService = createTbcBisService(),
+    fxService,
     toolsRegistry,
     llmProvider = createLlmProvider(),
     maxSteps = DEFAULT_MAX_STEPS,
   } = {}) {
     this.#bisService = bisService;
-    this.#toolsRegistry = toolsRegistry || createTbcTools(bisService);
+    const resolvedFx =
+      fxService ||
+      createTbcFxService({
+        mode: bisService.getMode() === 'demo' && !process.env.TBC_FX_API_KEY ? 'demo' : undefined,
+      });
+    this.#toolsRegistry = toolsRegistry || createTbcTools(bisService, resolvedFx);
     this.#llmProvider = llmProvider;
     this.#maxSteps = maxSteps;
   }

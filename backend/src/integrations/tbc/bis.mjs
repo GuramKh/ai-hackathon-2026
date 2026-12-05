@@ -4,8 +4,8 @@
  * `live` (TBC Sandbox API) and `demo` (offline fixture store).
  */
 
-import { createTbcClient } from './tbc-client.mjs';
-import { createDemoStore } from './tbc-demo-fixtures.mjs';
+import { createTbcClient } from './client.mjs';
+import { createDemoStore } from './demo-fixtures.mjs';
 import {
   validateAccountBalanceParams,
   validateAccountMovementsParams,
@@ -13,7 +13,7 @@ import {
   validateBatchTransferRequest,
   validateRequiredId,
   validateSingleTransferRequest,
-} from './tbc-validators.mjs';
+} from './validators.mjs';
 
 export class TbcBisService {
   #client;

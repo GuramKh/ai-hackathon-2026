@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createTbcBisService } from '../src/tbc-bis.mjs';
-import { createTbcClient } from '../src/tbc-client.mjs';
-import { DEMO_ACCOUNTS, createDemoStore } from '../src/tbc-demo-fixtures.mjs';
+import { createTbcBisService } from '../src/integrations/tbc/bis.mjs';
+import { createTbcClient } from '../src/integrations/tbc/client.mjs';
+import { DEMO_ACCOUNTS, createDemoStore } from '../src/integrations/tbc/demo-fixtures.mjs';
 
 function makeDemoService() {
   return createTbcBisService({

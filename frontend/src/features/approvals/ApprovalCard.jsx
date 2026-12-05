@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { formatMoney, localizeTransferType } from '../i18n.js';
+import { formatMoney, localizeTransferType } from '../../i18n/translations.js';
 
 export default function ApprovalCard({ approval, t, onDecision, busy }) {
   const [reason, setReason] = useState('');

@@ -310,6 +310,110 @@ code {
   gap: 10px;
 }
 
+.fx-strip {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--surface-elevated);
+  border: 1px solid rgba(0, 174, 239, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fx-strip-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fx-strip-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #bae6fd;
+}
+
+.fx-strip-body {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 14px;
+  align-items: stretch;
+}
+
+.fx-net-worth-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.fx-metric {
+  background: rgba(7, 13, 25, 0.55);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fx-metric-value {
+  font-size: 1.12rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.fx-metric-cyan {
+  color: var(--cyan);
+}
+
+.fx-metric-sub {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.fx-rates-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.fx-rate-card {
+  background: rgba(7, 13, 25, 0.55);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fx-rate-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: var(--cyan);
+}
+
+.fx-spread-badge {
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.fx-rate-values {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.fx-rate-values strong {
+  color: var(--text);
+}
+
 .risk-banner {
   display: flex;
   align-items: flex-start;
@@ -771,6 +875,9 @@ code {
 
 @media (max-width: 960px) {
   .currency-grid,
+  .fx-strip-body,
+  .fx-net-worth-group,
+  .fx-rates-grid,
   .risk-banner-list,
   .workspace-grid {
     grid-template-columns: 1fr;

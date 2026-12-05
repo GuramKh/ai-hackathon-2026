@@ -4,7 +4,8 @@
  * drives real multi-step TBC BIS tool calls when no external LLM key is set.
  */
 
-import { DEMO_ACCOUNTS } from './tbc-demo-fixtures.mjs';
+import { DEMO_ACCOUNTS } from '../integrations/tbc/demo-fixtures.mjs';
+import { computeConsolidatedGel, computeSpreadSummary } from '../integrations/tbc/fx.mjs';
 
 const DEFAULT_MODELS = Object.freeze({
   openai: 'gpt-4o-mini',
@@ -367,6 +368,13 @@ function detectDemoIntent(prompt) {
   }
 
   if (
+    /\b(exchange rate|exchange rates|fx|conversion|convert|net worth|nbg|spread|consolidated)\b/.test(lower) ||
+    /(კურს|კონვერტაცი|კონსოლიდირებულ|ვალუტის|ჯამური\s+gel)/.test(lower)
+  ) {
+    return 'fx_net_worth';
+  }
+
+  if (
     /\b(pay|transfer|send|wire)\b/.test(lower) ||
     /(გადაიხად|გადარიცხ)/.test(prompt)
   ) {
@@ -411,6 +419,9 @@ async function runFinPilotDemoTurn({ messages, lang }) {
   }
   if (intent === 'batch_payout') {
     return handleDemoBatchIntent({ userMessage, ka, toolResults });
+  }
+  if (intent === 'fx_net_worth') {
+    return handleDemoFxIntent({ ka, toolResults });
   }
   if (intent === 'single_transfer') {
     return handleDemoSingleTransferIntent({ userMessage, ka, toolResults });
@@ -661,6 +672,116 @@ function handleDemoSingleTransferIntent({ userMessage, ka, toolResults }) {
     type: 'final',
     content: ka ? 'გადარიცხვა დამუშავებულია.' : 'Transfer processed.',
   };
+}
+
+function handleDemoFxIntent({ ka, toolResults }) {
+  const balanceResults = toolResults.filter((r) => r.toolName === 'get_account_balance');
+  const commercialResult = toolResults.find((r) => r.toolName === 'get_commercial_exchange_rates');
+  const officialResult = toolResults.find((r) => r.toolName === 'get_official_exchange_rates');
+
+  if (balanceResults.length === 0) {
+    return {
+      type: 'tool_calls',
+      plan: ka
+        ? 'ეტაპი 1: ვამოწმებ GEL, USD და EUR ანგარიშების ბალანსებს კონსოლიდირებული GEL ლიკვიდობის დასათვლელად.'
+        : 'Step 1: Fetching GEL, USD, and EUR account balances to compute consolidated GEL treasury value.',
+      toolCalls: [
+        {
+          id: 'demo-fx-bal-gel',
+          name: 'get_account_balance',
+          args: { iban: DEMO_ACCOUNTS.PRIMARY, currency: 'GEL' },
+        },
+        {
+          id: 'demo-fx-bal-usd',
+          name: 'get_account_balance',
+          args: { iban: DEMO_ACCOUNTS.PRIMARY, currency: 'USD' },
+        },
+        {
+          id: 'demo-fx-bal-eur',
+          name: 'get_account_balance',
+          args: { iban: DEMO_ACCOUNTS.PRIMARY, currency: 'EUR' },
+        },
+      ],
+    };
+  }
+
+  if (!commercialResult || !officialResult) {
+    return {
+      type: 'tool_calls',
+      plan: ka
+        ? 'ეტაპი 2: ვიღებ TBC კომერციულ (ყიდვა/გაყიდვა) და საქართველოს ეროვნული ბანკის (NBG) ოფიციალურ კურსებს.'
+        : 'Step 2: Fetching TBC Commercial (buy/sell) and NBG Official exchange rates for USD and EUR.',
+      toolCalls: [
+        {
+          id: 'demo-fx-commercial',
+          name: 'get_commercial_exchange_rates',
+          args: { currencies: ['USD', 'EUR'] },
+        },
+        {
+          id: 'demo-fx-official',
+          name: 'get_official_exchange_rates',
+          args: { currencies: ['USD', 'EUR'] },
+        },
+      ],
+    };
+  }
+
+  const balancesByCcy = {};
+  for (const r of balanceResults) {
+    const d = r.content?.data;
+    if (d?.currency) balancesByCcy[d.currency] = d;
+  }
+
+  const commercialData = commercialResult.content?.data;
+  const officialData = officialResult.content?.data;
+  const fxMode =
+    commercialResult.content?.mode === 'live' || officialResult.content?.mode === 'live'
+      ? 'LIVE'
+      : 'DEMO';
+
+  const spreads = computeSpreadSummary(commercialData, officialData);
+  const consolidated = computeConsolidatedGel(balancesByCcy, commercialData, officialData);
+  const fmtGel = (n) =>
+    Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  if (ka) {
+    const lines = [
+      `### FinPilot ვალუტის კურსების შედარება და კონსოლიდირებული GEL ლიკვიდობა (${fxMode})`,
+      '',
+      '**TBC კომერციული vs NBG ოფიციალური კურსები:**',
+      ...spreads.map(
+        (s) =>
+          `- **${s.currency}/GEL:** TBC ყიდვა **${s.buy.toFixed(4)}** | TBC გაყიდვა **${s.sell.toFixed(4)}** | NBG ოფიციალური **${s.official != null ? s.official.toFixed(4) : '—'}** (სპრედი: ${s.spread.toFixed(4)} GEL / ${s.spreadPct}%)`,
+      ),
+      '',
+      `**კონსოლიდირებული GEL ხაზინის ღირებულება (${DEMO_ACCOUNTS.PRIMARY}):**`,
+      `- **მიმდინარე ნაშთი (TBC ყიდვის კურსით):** **${fmtGel(consolidated.byCommercialBuy.currentBalance)} GEL** (NBG კურსით: ${fmtGel(consolidated.byOfficialRate.currentBalance)} GEL)`,
+      `- **ხელმისაწვდომი ლიკვიდობა (TBC ყიდვის კურსით):** **${fmtGel(consolidated.byCommercialBuy.availableBalance)} GEL** (NBG კურსით: ${fmtGel(consolidated.byOfficialRate.availableBalance)} GEL)`,
+      '',
+      '**რეკომენდაცია:**',
+      '- კომერციული კონვერტაციისას გაითვალისწინეთ TBC-ის ყიდვა/გაყიდვის სპრედი; USD ოვერდრაფტი (100,000 USD) და EUR დაბლოკილი თანხა (8,000 EUR) განცალკევებულია საკუთარი მიმდინარე ნაშთიდან.',
+    ];
+    return { type: 'final', content: lines.join('\n') };
+  }
+
+  const lines = [
+    `### FinPilot FX Spread Comparison & Consolidated GEL Net Worth (${fxMode})`,
+    '',
+    '**TBC Commercial vs NBG Official Rates:**',
+    ...spreads.map(
+      (s) =>
+        `- **${s.currency}/GEL:** TBC Buy **${s.buy.toFixed(4)}** | TBC Sell **${s.sell.toFixed(4)}** | NBG Official **${s.official != null ? s.official.toFixed(4) : '—'}** (Spread: ${s.spread.toFixed(4)} GEL / ${s.spreadPct}%)`,
+    ),
+    '',
+    `**Consolidated GEL Treasury Value (${DEMO_ACCOUNTS.PRIMARY}):**`,
+    `- **Current Cash Net Worth (TBC Buy):** **${fmtGel(consolidated.byCommercialBuy.currentBalance)} GEL** (NBG Official: ${fmtGel(consolidated.byOfficialRate.currentBalance)} GEL)`,
+    `- **Available Liquidity (TBC Buy):** **${fmtGel(consolidated.byCommercialBuy.availableBalance)} GEL** (NBG Official: ${fmtGel(consolidated.byOfficialRate.availableBalance)} GEL)`,
+    '',
+    '**CFO Guidance:**',
+    '- Commercial liquidation into GEL uses TBC Buy rates; compare against NBG Official rates when valuing multi-currency receivables and scheduling USD/EUR conversions.',
+  ];
+
+  return { type: 'final', content: lines.join('\n') };
 }
 
 function handleDemoAuditIntent({ ka, toolResults }) {

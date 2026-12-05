@@ -1,5 +1,5 @@
 import React from 'react';
-import { localizeTraceEvent } from '../i18n.js';
+import { localizeTraceEvent } from '../../i18n/translations.js';
 
 const EVENT_BADGE_CLASS = {
   run_started: 'ev-neutral',

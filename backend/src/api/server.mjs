@@ -6,11 +6,16 @@
  */
 
 import http from 'node:http';
-import { computeRiskAlertsFromBalance, createFinPilotAgent } from './agent.mjs';
-import { createLlmProvider } from './llm-provider.mjs';
-import { createTbcBisService } from './tbc-bis.mjs';
-import { DEMO_ACCOUNTS } from './tbc-demo-fixtures.mjs';
-import { createTbcTools } from './tbc-tools.mjs';
+import { computeRiskAlertsFromBalance, createFinPilotAgent } from '../agent/agent.mjs';
+import { createLlmProvider } from '../agent/llm-provider.mjs';
+import { createTbcTools } from '../agent/tools.mjs';
+import { createTbcBisService } from '../integrations/tbc/bis.mjs';
+import { DEMO_ACCOUNTS } from '../integrations/tbc/demo-fixtures.mjs';
+import {
+  computeConsolidatedGel,
+  computeSpreadSummary,
+  createTbcFxService,
+} from '../integrations/tbc/fx.mjs';
 
 export const DEFAULT_PORT = 3001;
 
@@ -23,10 +28,15 @@ const CORS_HEADERS = Object.freeze({
 export async function buildAccountsOverview(
   bisService,
   accountNumber = DEMO_ACCOUNTS.PRIMARY,
-  { lang = 'en' } = {},
+  { lang = 'en', fxService } = {},
 ) {
+  const resolvedFx =
+    fxService ||
+    createTbcFxService({
+      mode: bisService.getMode() === 'demo' && !process.env.TBC_FX_API_KEY ? 'demo' : undefined,
+    });
   const currencies = ['GEL', 'USD', 'EUR'];
-  const [balanceEntries, movementEntries] = await Promise.all([
+  const [balanceEntries, movementEntries, commercialRes, officialRes] = await Promise.all([
     Promise.all(
       currencies.map(async (currency) => {
         const res = await bisService.getAccountBalance({ iban: accountNumber, currency });
@@ -44,6 +54,8 @@ export async function buildAccountsOverview(
         return res.data.movements || [];
       }),
     ),
+    resolvedFx.getCommercialRates({ currencies: ['USD', 'EUR'] }),
+    resolvedFx.getOfficialRates({ currencies: ['USD', 'EUR'] }),
   ]);
 
   const balances = Object.fromEntries(balanceEntries);
@@ -67,6 +79,11 @@ export async function buildAccountsOverview(
     computeRiskAlertsFromBalance(bal, { lang }),
   );
 
+  const fxMode =
+    commercialRes.mode === 'live' || officialRes.mode === 'live' ? 'live' : 'demo';
+  const spreadSummary = computeSpreadSummary(commercialRes.data, officialRes.data);
+  const consolidatedGel = computeConsolidatedGel(balances, commercialRes.data, officialRes.data);
+
   return {
     mode: bisService.getMode(),
     accountNumber,
@@ -77,6 +94,13 @@ export async function buildAccountsOverview(
     },
     recentMovements,
     riskAlerts,
+    fx: {
+      fxMode,
+      commercialRates: commercialRes.data,
+      officialRates: officialRes.data,
+      spreadSummary,
+      consolidatedGel,
+    },
   };
 }
 
@@ -118,15 +142,22 @@ async function readJsonBody(req) {
 
 export function createServer({
   bisService = createTbcBisService(),
+  fxService,
   toolsRegistry,
   llmProvider = createLlmProvider(),
   agent,
 } = {}) {
-  const resolvedTools = toolsRegistry || createTbcTools(bisService);
+  const resolvedFx =
+    fxService ||
+    createTbcFxService({
+      mode: bisService.getMode() === 'demo' && !process.env.TBC_FX_API_KEY ? 'demo' : undefined,
+    });
+  const resolvedTools = toolsRegistry || createTbcTools(bisService, resolvedFx);
   const resolvedAgent =
     agent ||
     createFinPilotAgent({
       bisService,
+      fxService: resolvedFx,
       toolsRegistry: resolvedTools,
       llmProvider,
     });
@@ -153,11 +184,39 @@ export function createServer({
         });
       }
 
+      // GET /api/fx/rates
+      if (method === 'GET' && pathname === '/api/fx/rates') {
+        const rawCurrencies = url.searchParams.get('currencies') || url.searchParams.get('currency');
+        const currencies = rawCurrencies
+          ? rawCurrencies
+              .split(',')
+              .map((c) => c.trim())
+              .filter(Boolean)
+          : ['USD', 'EUR'];
+        const date = url.searchParams.get('date') || undefined;
+        const [commercialRes, officialRes] = await Promise.all([
+          resolvedFx.getCommercialRates({ currencies }),
+          resolvedFx.getOfficialRates({ currencies, date }),
+        ]);
+        const fxMode =
+          commercialRes.mode === 'live' || officialRes.mode === 'live' ? 'live' : 'demo';
+        const spreadSummary = computeSpreadSummary(commercialRes.data, officialRes.data);
+        return sendJson(res, 200, {
+          fxMode,
+          commercial: commercialRes.data,
+          official: officialRes.data,
+          spreadSummary,
+        });
+      }
+
       // GET /api/accounts/overview
       if (method === 'GET' && pathname === '/api/accounts/overview') {
         const accountNumber = url.searchParams.get('accountNumber') || DEMO_ACCOUNTS.PRIMARY;
         const langParam = url.searchParams.get('lang') === 'ka' ? 'ka' : 'en';
-        const overview = await buildAccountsOverview(bisService, accountNumber, { lang: langParam });
+        const overview = await buildAccountsOverview(bisService, accountNumber, {
+          lang: langParam,
+          fxService: resolvedFx,
+        });
         return sendJson(res, 200, overview);
       }
 
@@ -253,6 +312,7 @@ export function createServer({
 
   server.finPilot = {
     bisService,
+    fxService: resolvedFx,
     toolsRegistry: resolvedTools,
     llmProvider,
     agent: resolvedAgent,

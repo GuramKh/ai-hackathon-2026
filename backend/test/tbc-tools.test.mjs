@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createTbcBisService } from '../src/tbc-bis.mjs';
-import { createTbcClient } from '../src/tbc-client.mjs';
-import { DEMO_ACCOUNTS, createDemoStore } from '../src/tbc-demo-fixtures.mjs';
-import { createTbcTools } from '../src/tbc-tools.mjs';
+import { createTbcBisService } from '../src/integrations/tbc/bis.mjs';
+import { createTbcClient } from '../src/integrations/tbc/client.mjs';
+import { DEMO_ACCOUNTS, createDemoStore } from '../src/integrations/tbc/demo-fixtures.mjs';
+import { createTbcTools } from '../src/agent/tools.mjs';
 
 function makeDemoTools() {
   const bis = createTbcBisService({
@@ -14,10 +14,10 @@ function makeDemoTools() {
   return createTbcTools(bis);
 }
 
-test('createTbcTools exposes all 10 BIS tools with accurate requiresApproval flags', () => {
+test('createTbcTools exposes all 13 BIS + FX tools with accurate requiresApproval flags', () => {
   const registry = makeDemoTools();
   assert.equal(registry.getMode(), 'demo');
-  assert.equal(registry.tools.length, 10);
+  assert.equal(registry.tools.length, 13);
 
   const schemas = registry.getToolSchemas();
   const byName = new Map(schemas.map((t) => [t.name, t]));
@@ -31,6 +31,9 @@ test('createTbcTools exposes all 10 BIS tools with accurate requiresApproval fla
     'get_batch_transfer_status',
     'get_single_transfer_by_external_id',
     'get_batch_transfer_by_external_id',
+    'get_commercial_exchange_rates',
+    'get_official_exchange_rates',
+    'convert_currency',
   ];
 
   const mutatingTools = ['import_single_transfers', 'import_batch_transfer'];

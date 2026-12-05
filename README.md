@@ -4,9 +4,12 @@
 
 FinPilot is a bilingual (**English / Georgian `KA`**) autonomous treasury agent that connects **TBC Bank Business Integration Services (BIS)**, **TBC Commercial & NBG Exchange Rates**, and **Solana Devnet Settlement** behind strict **Human-in-the-Loop (HITL)** approval gates and pre-flight safety guardrails.
 
-- **Zero-dependency Node 24+ backend** — native `fetch`, Server-Sent Events (SSE) live reasoning trace, and Ed25519 Solana transaction signing via `node:crypto`.
+- **Zero-dependency Node 24+ backend** — native `fetch`, Server-Sent Events (SSE) live reasoning trace, multimodal invoice parsing, and Ed25519 Solana transaction signing via `node:crypto`.
 - **16 Agentic Tools** — 10 TBC BIS tools, 3 TBC FX tools, and 3 Solana Devnet tools.
-- **Strictly Safe by Design** — every mutating banking or blockchain action pauses for explicit CFO approval; Solana mainnet RPC URLs are hard-blocked (`assertDevnetRpcUrl`); invalid addresses or insufficient balances trigger a pre-flight `SOLANA_GUARDRAIL_BLOCKED` risk alert before signing.
+- **Deterministic Risk Priority Policy Engine (`LOW` / `MEDIUM` / `HIGH`)** — `backend/src/agent/risk-policy.mjs` classifies every mutating action in deterministic code (auto-approving verified micro-transfers while escalating unverified recipients, threshold breaches, or prompt-amount mismatches to HITL approval).
+- **Multimodal Invoice-to-Payment (`PDF` / `PNG` / `JPEG` / `WebP`)** — drag-and-drop invoice extraction via `POST /api/invoices/parse` (`Gemini Vision` + deterministic fallback), pre-flight risk hints, and 1-click **Pay with FinPilot** using ready-to-test files in `demo-invoices/`.
+- **Stage-Safe Reliability & Auditability** — automatic **Gemini → Demo** fallback (`backend/src/agent/llm-provider.mjs`) on API errors/rate limits, plus a **Hamburger Run History Drawer** (`HistoryDrawer.jsx`) with 1-click **JSON Audit Log Export**.
+- **Strictly Safe by Design** — Solana mainnet RPC URLs are hard-blocked (`assertDevnetRpcUrl`); invalid addresses or insufficient balances trigger a pre-flight `SOLANA_GUARDRAIL_BLOCKED` risk alert before signing.
 
 ---
 
@@ -22,7 +25,9 @@ FinPilot is a bilingual (**English / Georgian `KA`**) autonomous treasury agent 
 │   │   │   └── server.mjs                     # HTTP + SSE server (/api/accounts/*, /api/fx/*, /api/solana/*, /api/agent/*)
 │   │   ├── agent/
 │   │   │   ├── agent.mjs                      # HITL orchestrator, SSE trace emitter & pre-flight guardrails
-│   │   │   ├── llm-provider.mjs               # Thin entry point re-exporting providers & helpers
+│   │   │   ├── risk-policy.mjs                # Deterministic LOW/MEDIUM/HIGH risk policy & anti-hallucination engine
+│   │   │   ├── invoice-parser.mjs             # Multimodal PDF/PNG/JPEG invoice extractor (Gemini Vision + fallback)
+│   │   │   ├── llm-provider.mjs               # Provider router with automatic Gemini→Demo stage-safety fallback
 │   │   │   ├── providers/
 │   │   │   │   ├── external.mjs               # OpenAI, Anthropic & Gemini adapters
 │   │   │   │   └── demo-agent.mjs             # Bilingual KA/EN FinPilot scenarios (incl. Solana payout & guardrail)
@@ -41,6 +46,8 @@ FinPilot is a bilingual (**English / Georgian `KA`**) autonomous treasury agent 
 │   │           └── index.mjs
 │   └── test/
 │       ├── agent.test.mjs                     # Agent orchestration, bilingual & HITL tests
+│       ├── invoice-parser.test.mjs            # Multimodal Gemini Vision + fallback invoice parser & API tests
+│       ├── risk-policy.test.mjs               # Deterministic LOW/MEDIUM/HIGH risk policy & escalation tests
 │       ├── server.test.mjs                    # HTTP + SSE API tests
 │       ├── solana.test.mjs                    # Base58, mainnet block, Ed25519 signing, HITL & guardrail tests
 │       ├── tbc-bis.test.mjs                   # TBC BIS accounts & transfers tests
@@ -59,10 +66,14 @@ FinPilot is a bilingual (**English / Georgian `KA`**) autonomous treasury agent 
 │           │   ├── AccountCards.jsx           # GEL/USD/EUR balances, FX strip & risk alerts
 │           │   └── SolanaTreasuryCard.jsx     # Solana Devnet balance, address copy, Explorer link & Airdrop
 │           ├── agent/
+│           │   ├── HistoryDrawer.jsx          # Hamburger run history drawer + 1-click JSON audit log export
 │           │   ├── TraceTimeline.jsx          # Live SSE tool/risk/approval trace
 │           │   └── MarkdownSummary.jsx        # Structured CFO briefing renderer
+│           ├── invoices/
+│           │   └── InvoiceUploadCard.jsx      # Drag-and-drop PDF/image invoice preview & 1-click Pay with FinPilot
 │           └── approvals/
 │               └── ApprovalCard.jsx           # HITL Approve/Reject card + Solana Devnet Explorer CTA
+├── demo-invoices/                             # Sample PDF & PNG invoices (LOW TBC, MEDIUM TBC, MEDIUM Solana)
 └── docs/
     └── TBC_API_CHEATSHEET.md                  # TBC Sandbox URLs, scopes & caveats
 ```
@@ -98,6 +109,7 @@ FinPilot is a bilingual (**English / Georgian `KA`**) autonomous treasury agent 
 - `GET /api/fx/rates` — TBC commercial & NBG official FX rates and spreads
 - `GET /api/solana/overview` — Solana Devnet treasury address, SOL/lamports balance, Explorer URL, and recent txs
 - `POST /api/solana/airdrop` — Requests a Solana Devnet faucet airdrop to fund the test treasury
+- `POST /api/invoices/parse` — Extracts structured payment fields, bilingual prompts, and pre-flight `riskHint` from base64 PDF/PNG/JPEG/WebP invoices
 - `POST /api/agent/run` — Runs FinPilot (supports JSON or `stream: true` SSE)
 - `GET /api/agent/runs/:runId` — Fetches run state and trace
 - `POST /api/agent/approvals/:approvalId` — Approves or rejects a paused HITL payment
@@ -137,7 +149,7 @@ cd frontend && npm install && npm run dev
 
 ### 3. Run Tests & Production Build
 ```bash
-cd backend && npm test          # 45/45 unit & integration tests (node --test)
+cd backend && npm test          # 59/59 unit & integration tests (node --test)
 cd frontend && npm run build    # Vite production bundle
 ```
 

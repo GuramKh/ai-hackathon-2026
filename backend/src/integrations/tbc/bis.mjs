@@ -15,6 +15,53 @@ import {
   validateSingleTransferRequest,
 } from './validators.mjs';
 
+export function resolveLiveSandboxDebitIban(debitIban, creditIban, baseUrl = '') {
+  if (
+    typeof baseUrl === 'string' &&
+    baseUrl.includes('test-api.tbcbank.ge') &&
+    debitIban === 'GE48TB7873440574631292'
+  ) {
+    return creditIban === 'GE29TB7777777777777777'
+      ? 'GE29TB9999999999999999'
+      : 'GE29TB7777777777777777';
+  }
+  return debitIban;
+}
+
+export function toAccountIdentification(account, currency) {
+  if (account && typeof account === 'object' && account.accountNumber) {
+    return {
+      accountNumber: account.accountNumber,
+      accountCurrencyCode: account.accountCurrencyCode || currency,
+    };
+  }
+  if (typeof account === 'string' && account.trim()) {
+    return {
+      accountNumber: account.trim(),
+      accountCurrencyCode: currency,
+    };
+  }
+  return undefined;
+}
+
+export function toLiveTbcTransferOrder(order, { includeDebitAccount = true } = {}) {
+  const { transferType, amount, currency, debitAccount, creditAccount, ...rest } = order;
+  const liveOrder = {
+    transferType,
+    amount: amount && typeof amount === 'object' ? amount : { amount, currency },
+  };
+  if (includeDebitAccount && debitAccount) {
+    liveOrder.debitAccount = toAccountIdentification(debitAccount, currency);
+  }
+  if (creditAccount) {
+    liveOrder.creditAccount = toAccountIdentification(creditAccount, currency);
+  }
+  return {
+    ...liveOrder,
+    ...rest,
+  };
+}
+
 export class TbcBisService {
   #client;
   #demoStore;
@@ -46,12 +93,16 @@ export class TbcBisService {
 
   async getAccountBalance({ iban, currency } = {}) {
     const params = validateAccountBalanceParams({ iban, currency });
-    const data = this.#client.isDemo()
+    const rawData = this.#client.isDemo()
       ? this.#demoStore.getAccountBalance(params)
       : await this.#client.request(
           `/bab/v1/accounts/${encodeURIComponent(params.iban)}/balances/${encodeURIComponent(params.currency)}`,
           { method: 'GET', scopes: 'bab_accounts' },
         );
+    const data =
+      rawData && typeof rawData === 'object'
+        ? { ...rawData, accountNumber: rawData.accountNumber || params.iban }
+        : rawData;
     return { mode: this.mode, data };
   }
 
@@ -149,40 +200,39 @@ export class TbcBisService {
       };
     }
 
-    let succeeded = [];
-    let remoteFailed = [];
+    const orderedSingleTransfers = validOrders.map(({ transferType, ...rest }) => ({
+      transferType,
+      ...rest,
+    }));
 
-    if (this.#client.isDemo()) {
-      const remoteResult = this.#demoStore.importSingleTransfers(validOrders);
-      succeeded = Array.isArray(remoteResult?.succeeded) ? remoteResult.succeeded : [];
-      remoteFailed = Array.isArray(remoteResult?.failed) ? remoteResult.failed : [];
-    } else {
-      for (const order of validOrders) {
-        const { transferType, ...rest } = order;
-        const payload = { transferType, ...rest };
-        try {
-          const result = await this.#client.request('/bab/v1/transfers/single', {
-            method: 'POST',
-            scopes: 'bab_transfers',
-            body: payload,
-          });
-          succeeded.push({
-            transferExternalId: order.transferExternalId,
-            transferType: order.transferType,
-            ...(result && typeof result === 'object' ? result : { result }),
-          });
-        } catch (err) {
-          remoteFailed.push({
-            transferExternalId: order.transferExternalId,
-            transferType: order.transferType,
-            status: 'Failed',
-            httpStatus: err?.status || 500,
-            error: err?.message || 'Single transfer request failed',
-            details: err?.details || null,
-          });
-        }
-      }
-    }
+    const remoteResult = this.#client.isDemo()
+      ? this.#demoStore.importSingleTransfers(orderedSingleTransfers)
+      : await this.#client.request('/bab/v1/transfers/single', {
+          method: 'POST',
+          scopes: 'bab_transfers',
+          body: {
+            singleTransferOrders: validOrders.map((o) =>
+              toLiveTbcTransferOrder(
+                {
+                  ...o,
+                  debitAccount: resolveLiveSandboxDebitIban(
+                    o.debitAccount,
+                    o.creditAccount,
+                    this.#client.baseUrl,
+                  ),
+                },
+                { includeDebitAccount: true },
+              ),
+            ),
+          },
+        });
+
+    const succeeded = Array.isArray(remoteResult?.succeeded)
+      ? remoteResult.succeeded
+      : Array.isArray(remoteResult?.succeed)
+        ? remoteResult.succeed
+        : [];
+    const remoteFailed = Array.isArray(remoteResult?.failed) ? remoteResult.failed : [];
 
     return {
       mode: this.mode,
@@ -207,12 +257,39 @@ export class TbcBisService {
       transferOrders,
     });
 
+    const orderedBatch = {
+      ...validated,
+      transferOrders: validated.transferOrders.map(({ transferType, ...rest }) => ({
+        transferType,
+        ...rest,
+      })),
+    };
+
+    const batchCurrency = validated.transferOrders[0]?.currency || 'GEL';
+    const batchHasTransferACredit = validated.transferOrders.some(
+      (o) => o.creditAccount === 'GE29TB7777777777777777',
+    );
+    const liveBatchDebitIban = resolveLiveSandboxDebitIban(
+      validated.debitAccount,
+      batchHasTransferACredit ? 'GE29TB7777777777777777' : undefined,
+      this.#client.baseUrl,
+    );
+
     const data = this.#client.isDemo()
-      ? this.#demoStore.importBatchTransfer(validated)
+      ? this.#demoStore.importBatchTransfer(orderedBatch)
       : await this.#client.request('/bab/v1/transfers/batch', {
           method: 'POST',
           scopes: 'bab_transfers',
-          body: validated,
+          body: {
+            ...(validated.batchTransferExternalId
+              ? { batchTransferExternalId: validated.batchTransferExternalId }
+              : {}),
+            batchName: validated.batchName,
+            debitAccount: toAccountIdentification(liveBatchDebitIban, batchCurrency),
+            transferOrders: validated.transferOrders.map((o) =>
+              toLiveTbcTransferOrder(o, { includeDebitAccount: false }),
+            ),
+          },
         });
 
     return { mode: this.mode, data };

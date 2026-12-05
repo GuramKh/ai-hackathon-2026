@@ -50,6 +50,41 @@ export default function HistoryDrawer({
 
   if (!open) return null;
 
+  const handleExportAuditLog = () => {
+    if (runs.length === 0) return;
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      totalRuns: runs.length,
+      runs: runs.map((r) => ({
+        id: r.id,
+        timestamp: r.timestamp,
+        status: r.status,
+        prompt: r.prompt,
+        reply: r.reply,
+        approval: r.activeApproval || null,
+        riskEvaluations: (r.events || [])
+          .filter((ev) => ev.risk || ev.approval?.risk)
+          .map((ev) => ({
+            seq: ev.seq,
+            type: ev.type,
+            toolName: ev.toolName || ev.approval?.toolName || null,
+            risk: ev.risk || ev.approval?.risk,
+          })),
+        events: r.events || [],
+      })),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `finpilot-audit-log-${dateStamp}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="drawer-backdrop" onClick={onClose} role="presentation">
       <aside
@@ -107,13 +142,21 @@ export default function HistoryDrawer({
           )}
         </div>
 
-        {runs.length > 0 && (
-          <div className="drawer-footer">
+        <div className="drawer-footer">
+          <button
+            type="button"
+            className="btn btn-secondary drawer-action-btn"
+            onClick={handleExportAuditLog}
+            disabled={runs.length === 0}
+          >
+            {t.historyExportButton}
+          </button>
+          {runs.length > 0 && (
             <button type="button" className="btn btn-reject drawer-clear-btn" onClick={onClearHistory}>
               {t.historyClearButton}
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </aside>
     </div>
   );

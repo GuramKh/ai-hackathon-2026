@@ -1,0 +1,261 @@
+import React, { useRef, useState } from 'react';
+import { parseInvoice } from '../../api/client.js';
+
+const EXTENSION_MIME_MAP = {
+  '.pdf': 'application/pdf',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+};
+
+const SUPPORTED_MIMES = new Set(Object.values(EXTENSION_MIME_MAP));
+
+function resolveMimeType(file) {
+  if (file?.type && SUPPORTED_MIMES.has(file.type.toLowerCase())) {
+    return file.type.toLowerCase();
+  }
+  const lowerName = String(file?.name || '').toLowerCase();
+  const matchedExt = Object.keys(EXTENSION_MIME_MAP).find((ext) => lowerName.endsWith(ext));
+  return matchedExt ? EXTENSION_MIME_MAP[matchedExt] : '';
+}
+
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('File read error'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function formatInvoiceAmount(amount, currency) {
+  if (typeof amount !== 'number' || Number.isNaN(amount)) return '—';
+  const maxDigits = currency === 'SOL' ? 6 : 2;
+  const formatted = amount.toLocaleString('en-US', {
+    minimumFractionDigits: currency === 'SOL' ? 2 : 2,
+    maximumFractionDigits: maxDigits,
+  });
+  return currency ? `${formatted} ${currency}` : formatted;
+}
+
+export default function InvoiceUploadCard({ lang, t, onPay, disabled = false }) {
+  const [expanded, setExpanded] = useState(true);
+  const [dragging, setDragging] = useState(false);
+  const [parsing, setParsing] = useState(false);
+  const [error, setError] = useState('');
+  const [fileName, setFileName] = useState('');
+  const [parsedResult, setParsedResult] = useState(null);
+  const fileInputRef = useRef(null);
+
+  const handleFile = async (file) => {
+    if (!file || parsing) return;
+    const mimeType = resolveMimeType(file);
+    if (!mimeType) {
+      setError(t.invoiceUnsupportedError);
+      return;
+    }
+
+    setExpanded(true);
+    setParsing(true);
+    setError('');
+    setFileName(file.name);
+
+    try {
+      const base64Data = await readFileAsBase64(file);
+      const response = await parseInvoice({
+        fileName: file.name,
+        mimeType,
+        base64Data,
+      });
+      setParsedResult(response);
+    } catch (err) {
+      setParsedResult(null);
+      setError(err?.message || t.invoiceReadError);
+    } finally {
+      setParsing(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    setDragging(false);
+    const file = e.dataTransfer?.files?.[0];
+    if (file) handleFile(file);
+  };
+
+  const handleClear = () => {
+    setParsedResult(null);
+    setFileName('');
+    setError('');
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const handlePayClick = () => {
+    if (!parsedResult || disabled) return;
+    const targetPrompt =
+      lang === 'ka' ? parsedResult.suggestedPromptKa : parsedResult.suggestedPromptEn;
+    if (targetPrompt) {
+      onPay?.(targetPrompt);
+    }
+  };
+
+  const inv = parsedResult?.invoice;
+  const risk = parsedResult?.riskHint;
+  const riskLevel = risk?.level || 'medium';
+  const riskBadgeClass =
+    riskLevel === 'low' ? 'risk-low' : riskLevel === 'high' ? 'risk-high' : 'risk-medium';
+
+  return (
+    <div className="invoice-strip">
+      <div className="invoice-strip-bar">
+        <div className="invoice-strip-title">
+          <span className="invoice-strip-icon" aria-hidden="true">
+            PDF
+          </span>
+          <span>{t.invoiceTitle}</span>
+        </div>
+        <button
+          type="button"
+          className="invoice-toggle-btn"
+          onClick={() => setExpanded((prev) => !prev)}
+        >
+          {expanded ? t.invoiceToggleHide : t.invoiceToggleShow}
+        </button>
+      </div>
+
+      {expanded && (
+        <>
+          <div
+            role="button"
+            tabIndex={0}
+            className={`invoice-dropzone ${dragging ? 'dragging' : ''} ${parsing ? 'busy' : ''}`}
+            onClick={() => !parsing && fileInputRef.current?.click()}
+            onKeyDown={(e) => {
+              if ((e.key === 'Enter' || e.key === ' ') && !parsing) {
+                e.preventDefault();
+                fileInputRef.current?.click();
+              }
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!dragging) setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={handleDrop}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              className="invoice-file-input"
+              accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handleFile(file);
+              }}
+            />
+            <span>{parsing ? t.invoiceParsing : t.invoiceDropHint}</span>
+            <span className="invoice-drop-formats">PDF · PNG · JPG · WEBP</span>
+          </div>
+
+          {error && (
+            <div className="invoice-error" role="alert">
+              {error}
+            </div>
+          )}
+
+          {inv && (
+            <div className="invoice-preview">
+              <div className="invoice-preview-head">
+                <span className="invoice-preview-file">{fileName}</span>
+                <div className="invoice-badges">
+                  <span
+                    className={`risk-pill ${
+                      inv.rail === 'solana' ? 'badge-solana' : 'invoice-badge-rail-tbc'
+                    }`}
+                  >
+                    {inv.rail === 'solana' ? t.invoiceRailSolana : t.invoiceRailTbc}
+                  </span>
+                  <span className="risk-pill invoice-badge-mode">
+                    {parsedResult.mode === 'gemini'
+                      ? t.invoiceModeGemini
+                      : t.invoiceModeFallback}
+                  </span>
+                  <span className={`risk-pill ${riskBadgeClass}`}>
+                    {t.riskLevelLabels?.[riskLevel] || riskLevel.toUpperCase()} ·{' '}
+                    {risk?.autoApprove ? t.invoiceAutoApproveHint : t.invoiceHitlHint}
+                  </span>
+                </div>
+              </div>
+
+              <div className="invoice-grid">
+                <div className="invoice-field">
+                  <span className="invoice-field-label">{t.invoiceVendorLabel}</span>
+                  <span className="invoice-field-value">{inv.vendorName}</span>
+                </div>
+                <div className="invoice-field">
+                  <span className="invoice-field-label">{t.invoiceNumberLabel}</span>
+                  <span className="invoice-field-value">#{inv.invoiceNumber}</span>
+                </div>
+                <div className="invoice-field">
+                  <span className="invoice-field-label">{t.invoiceAmountLabel}</span>
+                  <span className="invoice-field-value invoice-amount-value">
+                    {formatInvoiceAmount(inv.amount, inv.currency)}
+                  </span>
+                </div>
+                <div className="invoice-field">
+                  <span className="invoice-field-label">{t.invoiceDueDateLabel}</span>
+                  <span className="invoice-field-value">{inv.dueDate || '—'}</span>
+                </div>
+                <div className="invoice-field invoice-field-wide">
+                  <span className="invoice-field-label">{t.invoiceDestinationLabel}</span>
+                  <code className="invoice-field-value">
+                    {inv.rail === 'solana' ? inv.solanaAddress || '—' : inv.recipientIban || '—'}
+                  </code>
+                </div>
+                <div className="invoice-field invoice-field-wide">
+                  <span className="invoice-field-label">{t.invoiceDescriptionLabel}</span>
+                  <span className="invoice-field-value">{inv.description}</span>
+                </div>
+              </div>
+
+              {Array.isArray(risk?.reasons) && risk.reasons.length > 0 && (
+                <p className="invoice-risk-note">
+                  <strong>{t.invoiceRiskPreFlight}:</strong> {risk.reasons[0]}
+                </p>
+              )}
+
+              <div className="invoice-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleClear}
+                  disabled={parsing}
+                >
+                  {t.invoiceClearButton}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handlePayClick}
+                  disabled={disabled || parsing}
+                >
+                  {t.invoicePayButton}
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

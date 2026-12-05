@@ -1342,8 +1342,12 @@ code {
 .drawer-footer {
   padding: 12px 14px;
   border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
+.drawer-action-btn,
 .drawer-clear-btn {
   width: 100%;
 }
@@ -1440,6 +1444,212 @@ code {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+/* Multimodal Invoice-to-Payment Strip */
+.invoice-strip {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(0, 174, 239, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.invoice-strip-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.invoice-strip-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.invoice-strip-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--cyan-soft);
+  border: 1px solid rgba(0, 174, 239, 0.4);
+  color: var(--cyan);
+  font-size: 0.74rem;
+  font-weight: 800;
+}
+
+.invoice-toggle-btn {
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: #7dd3fc;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.invoice-toggle-btn:hover {
+  border-color: var(--cyan);
+  background: var(--cyan-soft);
+}
+
+.invoice-dropzone {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1.5px dashed rgba(0, 174, 239, 0.42);
+  background: rgba(7, 13, 25, 0.55);
+  color: var(--muted);
+  font-size: 0.82rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.invoice-dropzone:hover,
+.invoice-dropzone.dragging {
+  border-color: var(--cyan);
+  background: rgba(0, 174, 239, 0.08);
+  color: var(--text);
+}
+
+.invoice-dropzone.busy {
+  opacity: 0.75;
+  cursor: progress;
+}
+
+.invoice-file-input {
+  display: none;
+}
+
+.invoice-drop-formats {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #7dd3fc;
+  white-space: nowrap;
+}
+
+.invoice-error {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  color: #fecaca;
+  font-size: 0.8rem;
+}
+
+.invoice-preview {
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.invoice-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.invoice-preview-file {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.invoice-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.invoice-badge-rail-tbc {
+  background: var(--cyan-soft);
+  border: 1px solid rgba(0, 174, 239, 0.45);
+  color: #7dd3fc;
+}
+
+.invoice-badge-mode {
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #cbd5e1;
+}
+
+.invoice-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.invoice-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.invoice-field-wide {
+  grid-column: span 2;
+}
+
+.invoice-field-label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.invoice-field-value {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.invoice-amount-value {
+  color: #7dd3fc;
+  font-weight: 800;
+}
+
+.invoice-risk-note {
+  font-size: 0.76rem;
+  color: var(--muted);
+  margin: 0;
+}
+
+.invoice-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 820px) {
+  .invoice-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 

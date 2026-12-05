@@ -424,9 +424,35 @@ function handleDemoBatchIntent({ userMessage, ka, toolResults }) {
   };
 }
 
+function extractIbans(prompt) {
+  const matches = String(prompt || '').toUpperCase().match(/\bGE\d{2}[A-Z]{2}\d{16}\b/g) || [];
+  return [...new Set(matches)];
+}
+
 function handleDemoSingleTransferIntent({ userMessage, ka, toolResults }) {
   const amount = extractAmount(userMessage, 500);
   const currency = extractCurrency(userMessage, 'GEL');
+  const ibans = extractIbans(userMessage);
+  const debitAccount =
+    ibans.length >= 2
+      ? ibans[0]
+      : ibans.length === 1
+        ? DEMO_ACCOUNTS.PRIMARY
+        : DEMO_ACCOUNTS.TRANSFER_A;
+  const creditAccount =
+    ibans.length >= 2
+      ? ibans[1]
+      : ibans.length === 1
+        ? ibans[0]
+        : DEMO_ACCOUNTS.TRANSFER_B;
+  const invMatch = userMessage.match(/Invoice\s*#([A-Z0-9-]+)/i) || userMessage.match(/#([A-Z0-9-]+)/i);
+  const description = invMatch
+    ? ka
+      ? `ინვოისი #${invMatch[1]} გადახდა`
+      : `Invoice #${invMatch[1]} payment`
+    : ka
+      ? 'FinPilot გადარიცხვა'
+      : 'FinPilot payment transfer';
 
   if (toolResults.length === 0) {
     return {
@@ -438,7 +464,7 @@ function handleDemoSingleTransferIntent({ userMessage, ka, toolResults }) {
         {
           id: `demo-bal-single-${Date.now()}`,
           name: 'get_account_balance',
-          args: { iban: DEMO_ACCOUNTS.TRANSFER_A, currency },
+          args: { iban: debitAccount, currency },
         },
       ],
     };
@@ -461,11 +487,11 @@ function handleDemoSingleTransferIntent({ userMessage, ka, toolResults }) {
               {
                 transferExternalId: extId,
                 transferType: 'TransferWithinBank',
-                debitAccount: DEMO_ACCOUNTS.TRANSFER_A,
-                creditAccount: DEMO_ACCOUNTS.TRANSFER_B,
+                debitAccount,
+                creditAccount,
                 amount,
                 currency,
-                description: ka ? 'FinPilot გადარიცხვა' : 'FinPilot payment transfer',
+                description,
               },
             ],
           },

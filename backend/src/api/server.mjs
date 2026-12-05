@@ -7,6 +7,7 @@
 
 import http from 'node:http';
 import { computeRiskAlertsFromBalance, createFinPilotAgent } from '../agent/agent.mjs';
+import { parseInvoiceDocument } from '../agent/invoice-parser.mjs';
 import { createLlmProvider } from '../agent/llm-provider.mjs';
 import { createTbcTools } from '../agent/tools.mjs';
 import { createSolanaDevnetClient } from '../integrations/solana/client.mjs';
@@ -118,12 +119,12 @@ function sendJson(res, statusCode, payload) {
 async function readJsonBody(req) {
   const chunks = [];
   let totalBytes = 0;
-  const maxBytes = 1024 * 1024; // 1 MiB
+  const maxBytes = 8 * 1024 * 1024; // 8 MiB
 
   for await (const chunk of req) {
     totalBytes += chunk.length;
     if (totalBytes > maxBytes) {
-      const err = new Error('Request body exceeds 1 MiB limit.');
+      const err = new Error('Request body exceeds 8 MiB limit.');
       err.status = 413;
       throw err;
     }
@@ -148,6 +149,7 @@ export function createServer({
   toolsRegistry,
   llmProvider = createLlmProvider(),
   agent,
+  invoiceParser = parseInvoiceDocument,
 } = {}) {
   const resolvedFx =
     fxService ||
@@ -246,6 +248,17 @@ export function createServer({
           mode: bisService.getMode(),
           tools: resolvedTools.getToolSchemas(),
         });
+      }
+
+      // POST /api/invoices/parse
+      if (method === 'POST' && pathname === '/api/invoices/parse') {
+        const body = await readJsonBody(req);
+        const parsed = await invoiceParser({
+          fileName: body.fileName,
+          mimeType: body.mimeType,
+          base64Data: body.base64Data,
+        });
+        return sendJson(res, 200, parsed);
       }
 
       // POST /api/agent/run

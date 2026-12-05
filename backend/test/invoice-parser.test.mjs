@@ -1,0 +1,211 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { parseInvoiceDocument } from '../src/agent/invoice-parser.mjs';
+import { createLlmProvider } from '../src/agent/llm-provider.mjs';
+import { createServer } from '../src/api/server.mjs';
+import { createTbcBisService } from '../src/integrations/tbc/bis.mjs';
+import { createTbcClient } from '../src/integrations/tbc/client.mjs';
+import { createDemoStore } from '../src/integrations/tbc/demo-fixtures.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEMO_INVOICES_DIR = path.resolve(__dirname, '../../demo-invoices');
+
+function readDemoPdfBase64(fileName) {
+  return fs.readFileSync(path.join(DEMO_INVOICES_DIR, fileName)).toString('base64');
+}
+
+test('parseInvoiceDocument uses Gemini Vision multimodal API when apiKey is configured', async () => {
+  let capturedUrl = '';
+  let capturedBody = null;
+
+  const mockFetch = async (url, options) => {
+    capturedUrl = url;
+    capturedBody = JSON.parse(options.body);
+    return {
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      vendorName: 'Tbilisi Cloud Services',
+                      invoiceNumber: 'INV-2026-001',
+                      amount: 280,
+                      currency: 'GEL',
+                      rail: 'tbc',
+                      recipientIban: 'GE29TB7777777777777777',
+                      solanaAddress: null,
+                      debitAccount: 'GE48TB7873440574631292',
+                      dueDate: '2026-12-10',
+                      description: 'Monthly cloud hosting',
+                      confidence: 0.98,
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+    };
+  };
+
+  const result = await parseInvoiceDocument({
+    base64Data: Buffer.from('%PDF-1.4 mock').toString('base64'),
+    mimeType: 'application/pdf',
+    fileName: 'cloud.pdf',
+    apiKey: 'AIzaSyFakeValidLookingKey123456',
+    model: 'gemini-3.5-flash-lite',
+    fetchImpl: mockFetch,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.mode, 'gemini');
+  assert.match(capturedUrl, /generativelanguage\.googleapis\.com/);
+  assert.equal(
+    capturedBody.contents[0].parts[0].inlineData.mimeType,
+    'application/pdf',
+  );
+  assert.equal(result.invoice.vendorName, 'Tbilisi Cloud Services');
+  assert.equal(result.invoice.amount, 280);
+  assert.equal(result.invoice.rail, 'tbc');
+  assert.equal(result.riskHint.level, 'low');
+  assert.equal(result.riskHint.autoApprove, true);
+  assert.match(result.suggestedPromptEn, /Transfer 280 GEL/);
+  assert.match(result.suggestedPromptKa, /გადარიცხე 280 GEL/);
+});
+
+test('parseInvoiceDocument falls back cleanly on Gemini 429 and extracts LOW vs MEDIUM risk from demo PDFs', async () => {
+  const failingFetch = async () => ({
+    ok: false,
+    status: 429,
+    text: async () => 'Resource exhausted',
+  });
+
+  // 1. Verified TBC vendor <= 500 GEL -> LOW (auto-approved)
+  const inv1 = await parseInvoiceDocument({
+    base64Data: readDemoPdfBase64('invoice-01-verified-tbc-280gel.pdf'),
+    mimeType: 'application/pdf',
+    fileName: 'invoice-01-verified-tbc-280gel.pdf',
+    apiKey: 'AIzaSyFakeValidLookingKey123456',
+    fetchImpl: failingFetch,
+  });
+
+  assert.equal(inv1.ok, true);
+  assert.equal(inv1.mode, 'fallback');
+  assert.equal(inv1.invoice.invoiceNumber, 'INV-2026-101');
+  assert.equal(inv1.invoice.amount, 280);
+  assert.equal(inv1.invoice.currency, 'GEL');
+  assert.equal(inv1.invoice.rail, 'tbc');
+  assert.equal(inv1.invoice.recipientIban, 'GE29TB7777777777777777');
+  assert.equal(inv1.riskHint.level, 'low');
+  assert.equal(inv1.riskHint.autoApprove, true);
+
+  // 2. Unverified TBC vendor 1,450 GEL -> MEDIUM (escalated HITL)
+  const inv2 = await parseInvoiceDocument({
+    base64Data: readDemoPdfBase64('invoice-02-unverified-tbc-1450gel.pdf'),
+    mimeType: 'application/pdf',
+    fileName: 'invoice-02-unverified-tbc-1450gel.pdf',
+    apiKey: '',
+  });
+
+  assert.equal(inv2.mode, 'fallback');
+  assert.equal(inv2.invoice.invoiceNumber, 'INV-2026-204');
+  assert.equal(inv2.invoice.amount, 1450);
+  assert.equal(inv2.invoice.recipientIban, 'GE29TB9999999999999999');
+  assert.equal(inv2.riskHint.level, 'medium');
+  assert.equal(inv2.riskHint.autoApprove, false);
+  assert.equal(inv2.riskHint.escalated, true);
+
+  // 3. Solana Devnet contractor 0.01 SOL -> MEDIUM (HITL)
+  const inv3 = await parseInvoiceDocument({
+    base64Data: readDemoPdfBase64('invoice-03-solana-contractor.pdf'),
+    mimeType: 'application/pdf',
+    fileName: 'invoice-03-solana-contractor.pdf',
+    apiKey: '',
+  });
+
+  assert.equal(inv3.mode, 'fallback');
+  assert.equal(inv3.invoice.invoiceNumber, 'SOL-2026-309');
+  assert.equal(inv3.invoice.amount, 0.01);
+  assert.equal(inv3.invoice.currency, 'SOL');
+  assert.equal(inv3.invoice.rail, 'solana');
+  assert.equal(inv3.invoice.solanaAddress, '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU');
+  assert.equal(inv3.riskHint.level, 'medium');
+  assert.equal(inv3.riskHint.autoApprove, false);
+  assert.match(inv3.suggestedPromptEn, /Pay contractor 0\.01 SOL/);
+});
+
+test('parseInvoiceDocument rejects unsupported MIME types with 400 status', async () => {
+  await assert.rejects(
+    () =>
+      parseInvoiceDocument({
+        base64Data: Buffer.from('hello').toString('base64'),
+        mimeType: 'text/plain',
+        fileName: 'notes.txt',
+      }),
+    (err) => {
+      assert.equal(err.status, 400);
+      assert.match(err.message, /Unsupported mimeType/);
+      return true;
+    },
+  );
+});
+
+test('POST /api/invoices/parse HTTP endpoint parses PDFs and rejects unsupported MIME types', async (t) => {
+  const bisService = createTbcBisService({
+    client: createTbcClient({ mode: 'demo' }),
+    demoStore: createDemoStore(),
+  });
+  const llmProvider = createLlmProvider({ provider: 'demo' });
+  const server = createServer({
+    bisService,
+    llmProvider,
+    invoiceParser: (params) => parseInvoiceDocument({ ...params, apiKey: '' }),
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))));
+
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  const okRes = await fetch(`${baseUrl}/api/invoices/parse`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fileName: 'invoice-01-verified-tbc-280gel.pdf',
+      mimeType: 'application/pdf',
+      base64Data: readDemoPdfBase64('invoice-01-verified-tbc-280gel.pdf'),
+    }),
+  });
+
+  assert.equal(okRes.status, 200);
+  const parsed = await okRes.json();
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.mode, 'fallback');
+  assert.equal(parsed.invoice.amount, 280);
+  assert.equal(parsed.invoice.recipientIban, 'GE29TB7777777777777777');
+  assert.equal(parsed.riskHint.level, 'low');
+
+  const badRes = await fetch(`${baseUrl}/api/invoices/parse`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fileName: 'bad.exe',
+      mimeType: 'application/octet-stream',
+      base64Data: Buffer.from('MZ').toString('base64'),
+    }),
+  });
+
+  assert.equal(badRes.status, 400);
+  const badBody = await badRes.json();
+  assert.match(badBody.error, /Unsupported mimeType/);
+});

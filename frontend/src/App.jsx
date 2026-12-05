@@ -9,6 +9,7 @@ import {
 } from './api/client.js';
 import AccountCards from './features/treasury/AccountCards.jsx';
 import ApprovalCard from './features/approvals/ApprovalCard.jsx';
+import InvoiceUploadCard from './features/invoices/InvoiceUploadCard.jsx';
 import HistoryDrawer from './features/agent/HistoryDrawer.jsx';
 import MarkdownSummary from './features/agent/MarkdownSummary.jsx';
 import TraceTimeline from './features/agent/TraceTimeline.jsx';
@@ -250,6 +251,11 @@ export default function App() {
       await loadDashboard();
     } catch (err) {
       setBackendError(err.message);
+      setActiveApproval((prev) =>
+        prev && prev.approvalId === approvalId
+          ? { ...prev, status: 'failed', executionError: err.message }
+          : prev,
+      );
     } finally {
       setApprovalBusy(false);
     }
@@ -396,6 +402,13 @@ export default function App() {
               </button>
             ))}
           </div>
+
+          <InvoiceUploadCard
+            lang={lang}
+            t={t}
+            onPay={executePrompt}
+            disabled={isRunning}
+          />
         </section>
 
         <div className="workspace-grid">

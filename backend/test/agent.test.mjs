@@ -306,3 +306,25 @@ test('callGemini round-trips thoughtSignature, merges consecutive tool responses
   assert.equal(secondContents[2].parts[0].functionResponse.name, 'get_account_balance');
   assert.equal(secondContents[2].parts[1].functionResponse.name, 'get_solana_treasury_balance');
 });
+
+test('createLlmProvider falls back cleanly to demo agent when external LLM throws (e.g. HTTP 429)', async () => {
+  const failingFetch = async () =>
+    new Response(JSON.stringify({ error: { message: 'Rate limit exceeded' } }), { status: 429 });
+
+  const provider = createLlmProvider({
+    provider: 'gemini',
+    geminiApiKey: 'test-gemini-key',
+    fetchImpl: failingFetch,
+  });
+
+  assert.equal(provider.provider, 'gemini');
+  const turn = await provider.nextTurn({
+    messages: [{ role: 'user', content: 'Audit accounts and flag risks' }],
+    tools: [],
+    systemPrompt: 'You are FinPilot.',
+    lang: 'en',
+  });
+
+  assert.equal(turn.type, 'tool_calls');
+  assert.ok(Array.isArray(turn.toolCalls) && turn.toolCalls.length > 0);
+});

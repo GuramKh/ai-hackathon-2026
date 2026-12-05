@@ -1,0 +1,81 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+6 0 obj
+<< /Length 1976 >>
+stream
+0.06 0.09 0.16 rg
+0 710 612 82 re f
+0.00 0.68 0.94 rg
+0 706 612 4 re f
+1 1 1 rg
+BT /F2 20 Tf 48 752 Td (Tbilisi Office & Cloud LLC) Tj ET
+0.75 0.85 0.95 rg
+BT /F1 10 Tf 48 730 Td (Tbilisi, Georgia - Verified TBC Corporate Vendor) Tj ET
+1 1 1 rg
+BT /F2 18 Tf 440 752 Td (INVOICE) Tj ET
+0.50 0.85 1.00 rg
+BT /F1 10 Tf 440 730 Td (Invoice #: INV-2026-101) Tj ET
+0.10 0.14 0.22 rg
+BT /F2 10 Tf 48 665 Td (Vendor:) Tj ET
+BT /F1 10 Tf 160 665 Td (Tbilisi Office & Cloud LLC) Tj ET
+BT /F2 10 Tf 48 645 Td (Invoice Number:) Tj ET
+BT /F1 10 Tf 160 645 Td (#INV-2026-101) Tj ET
+BT /F2 10 Tf 48 625 Td (Issue Date:) Tj ET
+BT /F1 10 Tf 160 625 Td (2026-12-01) Tj ET
+BT /F2 10 Tf 48 605 Td (Due Date:) Tj ET
+BT /F1 10 Tf 160 605 Td (2026-12-10) Tj ET
+BT /F2 10 Tf 48 585 Td (Bill To:) Tj ET
+BT /F1 10 Tf 160 585 Td (FinPilot Demo SME LLC \(Tbilisi, Georgia\)) Tj ET
+BT /F2 10 Tf 48 565 Td (Payment Rail:) Tj ET
+BT /F1 10 Tf 160 565 Td (TBC Bank BIS \(GEL Domestic Transfer\)) Tj ET
+0.82 0.86 0.92 RG 1 w 48 530 m 564 530 l S
+0.94 0.96 0.98 rg 48 498 516 24 re f
+0.10 0.14 0.22 rg
+BT /F2 10 Tf 56 506 Td (Description) Tj ET
+BT /F2 10 Tf 450 506 Td (Amount) Tj ET
+BT /F1 11 Tf 56 474 Td (Description: Monthly office supplies & cloud hosting) Tj ET
+BT /F2 11 Tf 450 474 Td (280.00 GEL) Tj ET
+0.82 0.86 0.92 RG 0.8 w 48 456 m 564 456 l S
+0.92 0.97 1.00 rg 320 412 244 32 re f
+0.00 0.50 0.72 rg
+BT /F2 12 Tf 334 424 Td (Total Due: 280.00 GEL) Tj ET
+0.96 0.97 0.99 rg 48 280 516 105 re f
+0.75 0.82 0.90 RG 0.8 w 48 280 516 105 re S
+0.10 0.14 0.22 rg
+BT /F2 11 Tf 60 364 Td (Payment Instructions) Tj ET
+BT /F1 10 Tf 60 342 Td (Beneficiary: Tbilisi Office & Cloud LLC) Tj ET
+BT /F1 10 Tf 60 324 Td (Recipient IBAN: GE29TB7777777777777777) Tj ET
+BT /F1 10 Tf 60 306 Td (Bank: JSC TBC Bank \(TBCBGE22\)) Tj ET
+BT /F1 10 Tf 60 288 Td (Reference: Invoice #INV-2026-101) Tj ET
+0.45 0.52 0.62 rg
+BT /F1 9 Tf 48 72 Td (Generated for FinPilot Multimodal Invoice-to-Payment Demo - AI Hackathon 2026) Tj ET
+endstream
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000251 00000 n 
+0000000321 00000 n 
+0000000396 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+2423
+%%EOF

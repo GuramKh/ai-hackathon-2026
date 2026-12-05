@@ -60,11 +60,24 @@ export function createLlmProvider({
     (resolved === 'gemini' && process.env.GEMINI_MODEL) ||
     DEFAULT_MODELS[resolved];
 
+  const withDemoFallback = (providerName, invokeExternal) => async (params) => {
+    try {
+      return await invokeExternal(params);
+    } catch (err) {
+      console.warn(
+        `[FinPilot] External LLM (${providerName}/${activeModel}) failed (${err?.message || err}); falling back to demo agent.`,
+      );
+      return runFinPilotDemoTurn(params);
+    }
+  };
+
   if (resolved === 'openai') {
     return {
       provider: 'openai',
       model: activeModel,
-      nextTurn: (params) => callOpenAi({ ...params, apiKey: openaiApiKey, model: activeModel, fetchImpl }),
+      nextTurn: withDemoFallback('openai', (params) =>
+        callOpenAi({ ...params, apiKey: openaiApiKey, model: activeModel, fetchImpl }),
+      ),
     };
   }
 
@@ -72,7 +85,9 @@ export function createLlmProvider({
     return {
       provider: 'anthropic',
       model: activeModel,
-      nextTurn: (params) => callAnthropic({ ...params, apiKey: anthropicApiKey, model: activeModel, fetchImpl }),
+      nextTurn: withDemoFallback('anthropic', (params) =>
+        callAnthropic({ ...params, apiKey: anthropicApiKey, model: activeModel, fetchImpl }),
+      ),
     };
   }
 
@@ -80,7 +95,9 @@ export function createLlmProvider({
     return {
       provider: 'gemini',
       model: activeModel,
-      nextTurn: (params) => callGemini({ ...params, apiKey: geminiApiKey, model: activeModel, fetchImpl }),
+      nextTurn: withDemoFallback('gemini', (params) =>
+        callGemini({ ...params, apiKey: geminiApiKey, model: activeModel, fetchImpl }),
+      ),
     };
   }
 

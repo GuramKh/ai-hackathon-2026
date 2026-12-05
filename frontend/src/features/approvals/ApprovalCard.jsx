@@ -17,7 +17,8 @@ export default function ApprovalCard({ approval, t, onDecision, busy }) {
   const isPending = approval.status === 'pending';
   const isApproved = approval.status === 'approved';
   const isRejected = approval.status === 'rejected';
-  const isResolved = isApproved || isRejected;
+  const isFailed = approval.status === 'failed';
+  const isResolved = isApproved || isRejected || isFailed;
 
   const orders = summary.orders || [];
   const primaryCurrency = isSolana ? 'SOL' : summary.currencies?.[0] || orders[0]?.currency || 'GEL';
@@ -42,15 +43,17 @@ export default function ApprovalCard({ approval, t, onDecision, busy }) {
 
   const headerBadgeText = isApproved
     ? t.statusApprovedBadge
-    : isRejected
-      ? t.statusRejectedBadge
-      : isSolana
-        ? t.solanaGuardrailsPassed
-        : t.guardrailsPassed;
+    : isFailed
+      ? t.statusFailedBadge || 'Execution Failed'
+      : isRejected
+        ? t.statusRejectedBadge
+        : isSolana
+          ? t.solanaGuardrailsPassed
+          : t.guardrailsPassed;
 
   const headerBadgeClass = isApproved
     ? 'badge badge-ok'
-    : isRejected
+    : isRejected || isFailed
       ? 'badge badge-danger'
       : isSolana
         ? 'badge badge-solana'
@@ -60,21 +63,25 @@ export default function ApprovalCard({ approval, t, onDecision, busy }) {
     ? isSolana
       ? t.solanaApprovalApprovedTitle
       : t.approvalApprovedTitle
-    : isRejected
-      ? t.approvalRejectedTitle
-      : isSolana
-        ? t.solanaApprovalTitle
-        : t.approvalTitle;
+    : isFailed
+      ? t.approvalFailedTitle || 'Transfer Execution Failed'
+      : isRejected
+        ? t.approvalRejectedTitle
+        : isSolana
+          ? t.solanaApprovalTitle
+          : t.approvalTitle;
 
   const headerSubtitle = isApproved
     ? isSolana
       ? t.solanaApprovalApprovedSubtitle
       : t.approvalApprovedSubtitle
-    : isRejected
-      ? t.approvalRejectedSubtitle
-      : isSolana
-        ? t.solanaApprovalSubtitle
-        : t.approvalSubtitle;
+    : isFailed
+      ? approval.executionError || approval.executionResult?.error || 'Execution failed'
+      : isRejected
+        ? t.approvalRejectedSubtitle
+        : isSolana
+          ? t.solanaApprovalSubtitle
+          : t.approvalSubtitle;
 
   const recipientAddr = summary.toAddress || approval.args?.toAddress || '';
   const risk = approval.risk || null;
@@ -85,7 +92,7 @@ export default function ApprovalCard({ approval, t, onDecision, busy }) {
       className={`approval-card ${
         isApproved
           ? 'approval-approved approval-compact'
-          : isRejected
+          : isRejected || isFailed
             ? 'approval-rejected approval-compact'
             : 'approval-pending'
       }`}
@@ -290,6 +297,13 @@ export default function ApprovalCard({ approval, t, onDecision, busy }) {
         <div className="approval-outcome outcome-rejected">
           <strong>{t.rejectedBanner}</strong>
           {approval.reason && <span>({approval.reason})</span>}
+        </div>
+      )}
+
+      {isFailed && (
+        <div className="approval-outcome outcome-rejected">
+          <strong>{t.statusFailedBadge || 'Execution Failed'}</strong>
+          <span>{approval.executionError || approval.executionResult?.error || 'Execution failed'}</span>
         </div>
       )}
     </div>

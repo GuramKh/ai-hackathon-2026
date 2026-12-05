@@ -205,7 +205,7 @@ test('Live mode routes to exact TBC BIS paths, query params, and OAuth scopes', 
   assert.equal(parsedUrl.searchParams.get('PageSize'), '10');
 });
 
-test('Live mode POST /bab/v1/transfers/single sends flat polymorphic payload with transferType first and handles partial failures', async () => {
+test('Live mode POST /bab/v1/transfers/single sends singleTransferOrders with transferType first in each order', async () => {
   const requests = [];
   const mockFetch = async (url, options) => {
     requests.push({ url, method: options.method, body: options.body });
@@ -215,15 +215,13 @@ test('Live mode POST /bab/v1/transfers/single sends flat polymorphic payload wit
         { status: 200 },
       );
     }
-    const parsed = JSON.parse(options.body);
-    if (parsed.transferExternalId === 'live-fail-2') {
-      return new Response(JSON.stringify({ title: 'Insufficient funds', status: 400 }), {
-        status: 400,
-      });
-    }
-    return new Response(JSON.stringify({ transferId: 'tbc-live-901', status: 'Imported' }), {
-      status: 201,
-    });
+    return new Response(
+      JSON.stringify({
+        succeeded: [{ transferExternalId: 'live-ok-1', transferId: 'tbc-live-901', status: 'Imported' }],
+        failed: [{ transferExternalId: 'live-fail-2', status: 'Failed', error: 'Insufficient funds' }],
+      }),
+      { status: 207 },
+    );
   };
 
   const client = createTbcClient({
@@ -265,10 +263,173 @@ test('Live mode POST /bab/v1/transfers/single sends flat polymorphic payload wit
   assert.equal(res.data.failed[0].transferExternalId, 'live-fail-2');
   assert.equal(res.data.failed[0].status, 'Failed');
 
-  // Verify flat root object (not wrapped in singleTransferOrders) with transferType as FIRST key
+  // Verify { singleTransferOrders: [...] } wrapper with transferType first, TBC Money, and AccountIdentification
   const transferReqs = requests.filter((r) => r.url.endsWith('/bab/v1/transfers/single'));
-  assert.equal(transferReqs.length, 2);
-  const firstKeys = Object.keys(JSON.parse(transferReqs[0].body));
-  assert.equal(firstKeys[0], 'transferType');
-  assert.ok(!('singleTransferOrders' in JSON.parse(transferReqs[0].body)));
+  assert.equal(transferReqs.length, 1);
+  const parsedBody = JSON.parse(transferReqs[0].body);
+  assert.ok(Array.isArray(parsedBody.singleTransferOrders));
+  assert.equal(parsedBody.singleTransferOrders.length, 2);
+  for (const order of parsedBody.singleTransferOrders) {
+    assert.equal(Object.keys(order)[0], 'transferType');
+    assert.equal('currency' in order, false);
+    assert.deepEqual(order.debitAccount, {
+      accountNumber: DEMO_ACCOUNTS.TRANSFER_A,
+      accountCurrencyCode: 'GEL',
+    });
+    assert.equal('creditAccount' in order, false);
+  }
+  assert.deepEqual(parsedBody.singleTransferOrders[0].amount, { amount: 250, currency: 'GEL' });
+  assert.deepEqual(parsedBody.singleTransferOrders[1].amount, { amount: 99999, currency: 'GEL' });
+
+  // Also verify live POST /bab/v1/transfers/batch uses top-level AccountIdentification + order Money & creditAccount
+  await bis.importBatchTransfer({
+    batchTransferExternalId: 'live-batch-1',
+    batchName: 'Live Batch Test',
+    debitAccount: DEMO_ACCOUNTS.TRANSFER_A,
+    transferOrders: [
+      {
+        transferExternalId: 'live-batch-ord-1',
+        transferType: 'TransferWithinBank',
+        creditAccount: DEMO_ACCOUNTS.TRANSFER_B,
+        amount: 320,
+        currency: 'GEL',
+        description: 'Live batch vendor',
+      },
+    ],
+  });
+
+  const batchReqs = requests.filter((r) => r.url.endsWith('/bab/v1/transfers/batch'));
+  assert.equal(batchReqs.length, 1);
+  const parsedBatchBody = JSON.parse(batchReqs[0].body);
+  assert.deepEqual(parsedBatchBody.debitAccount, {
+    accountNumber: DEMO_ACCOUNTS.TRANSFER_A,
+    accountCurrencyCode: 'GEL',
+  });
+  assert.equal(Object.keys(parsedBatchBody.transferOrders[0])[0], 'transferType');
+  assert.equal('currency' in parsedBatchBody.transferOrders[0], false);
+  assert.equal('debitAccount' in parsedBatchBody.transferOrders[0], false);
+  assert.deepEqual(parsedBatchBody.transferOrders[0].amount, { amount: 320, currency: 'GEL' });
+  assert.deepEqual(parsedBatchBody.transferOrders[0].creditAccount, {
+    accountNumber: DEMO_ACCOUNTS.TRANSFER_B,
+    accountCurrencyCode: 'GEL',
+  });
+});
+
+test('Live TBC Sandbox maps bab_accounts debit IBAN, supports succeed fallback, and enriches balance accountNumber', async () => {
+  const requests = [];
+  const mockFetch = async (url, options) => {
+    requests.push({ url, method: options.method, body: options.body });
+    if (url.endsWith('/oauth/token')) {
+      return new Response(
+        JSON.stringify({ access_token: 'live-tok', token_type: 'Bearer', expires_in: 3600 }),
+        { status: 200 },
+      );
+    }
+    if (url.includes('/balances/')) {
+      // Live TBC balance response omits accountNumber
+      return new Response(
+        JSON.stringify({
+          currency: 'EUR',
+          currentBalance: 50000,
+          availableBalance: 42000,
+          blockedAmount: 8000,
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        succeed: [{ transferExternalId: 'sbx-1', transferId: 'tbc-sbx-77', status: 'Imported' }],
+        failed: [],
+      }),
+      { status: 207 },
+    );
+  };
+
+  const sandboxClient = createTbcClient({
+    baseUrl: 'https://test-api.tbcbank.ge',
+    clientId: 'real-id',
+    clientSecret: 'real-secret',
+    mode: '',
+    fetchImpl: mockFetch,
+  });
+  const bis = createTbcBisService({ client: sandboxClient });
+
+  // 1. Live getAccountBalance attaches accountNumber from requested IBAN
+  const bal = await bis.getAccountBalance({ iban: DEMO_ACCOUNTS.PRIMARY, currency: 'EUR' });
+  assert.equal(bal.data.accountNumber, DEMO_ACCOUNTS.PRIMARY);
+  assert.equal(bal.data.blockedAmount, 8000);
+
+  // 2. Sandbox debit mapping: GE48... -> GE29TB999... when credit is GE29TB777..., else GE29TB777...
+  const singleRes = await bis.importSingleTransfers({
+    singleTransferOrders: [
+      {
+        transferExternalId: 'sbx-1',
+        transferType: 'TransferWithinBank',
+        debitAccount: DEMO_ACCOUNTS.PRIMARY,
+        creditAccount: DEMO_ACCOUNTS.TRANSFER_A,
+        amount: 280,
+        currency: 'GEL',
+        description: 'Verified vendor invoice',
+      },
+      {
+        transferExternalId: 'sbx-2',
+        transferType: 'TransferWithinBank',
+        debitAccount: DEMO_ACCOUNTS.PRIMARY,
+        creditAccount: DEMO_ACCOUNTS.TRANSFER_B,
+        amount: 1450,
+        currency: 'GEL',
+        description: 'Unverified vendor invoice',
+      },
+    ],
+  });
+
+  // 3. remoteResult.succeed fallback maps to succeeded
+  assert.equal(singleRes.data.succeeded.length, 1);
+  assert.equal(singleRes.data.succeeded[0].transferId, 'tbc-sbx-77');
+
+  const singleReq = requests.find((r) => r.url.endsWith('/bab/v1/transfers/single'));
+  const parsedSingle = JSON.parse(singleReq.body);
+  assert.equal(parsedSingle.singleTransferOrders[0].debitAccount.accountNumber, DEMO_ACCOUNTS.TRANSFER_B);
+  assert.equal(parsedSingle.singleTransferOrders[0].creditAccount.accountNumber, DEMO_ACCOUNTS.TRANSFER_A);
+  assert.equal(parsedSingle.singleTransferOrders[1].debitAccount.accountNumber, DEMO_ACCOUNTS.TRANSFER_A);
+  assert.equal(parsedSingle.singleTransferOrders[1].creditAccount.accountNumber, DEMO_ACCOUNTS.TRANSFER_B);
+
+  // 4. Non-sandbox production URL leaves GE48... debit IBAN untouched
+  const prodRequests = [];
+  const prodClient = createTbcClient({
+    baseUrl: 'https://api.tbcbank.ge',
+    clientId: 'real-id',
+    clientSecret: 'real-secret',
+    mode: '',
+    fetchImpl: async (url, options) => {
+      prodRequests.push({ url, body: options.body });
+      if (url.endsWith('/oauth/token')) {
+        return new Response(
+          JSON.stringify({ access_token: 'prod-tok', token_type: 'Bearer', expires_in: 3600 }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ succeeded: [], failed: [] }), { status: 207 });
+    },
+  });
+  const prodBis = createTbcBisService({ client: prodClient });
+  await prodBis.importSingleTransfers({
+    singleTransferOrders: [
+      {
+        transferExternalId: 'prod-1',
+        transferType: 'TransferWithinBank',
+        debitAccount: DEMO_ACCOUNTS.PRIMARY,
+        creditAccount: DEMO_ACCOUNTS.TRANSFER_A,
+        amount: 100,
+        currency: 'GEL',
+        description: 'Prod test',
+      },
+    ],
+  });
+  const prodSingleReq = prodRequests.find((r) => r.url.endsWith('/bab/v1/transfers/single'));
+  assert.equal(
+    JSON.parse(prodSingleReq.body).singleTransferOrders[0].debitAccount.accountNumber,
+    DEMO_ACCOUNTS.PRIMARY,
+  );
 });

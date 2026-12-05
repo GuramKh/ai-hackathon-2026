@@ -141,3 +141,17 @@ export async function resolveApproval(approvalId, { decision, reason = '' }) {
   }
   return data;
 }
+
+export async function parseInvoice({ fileName, mimeType, base64Data }) {
+  const res = await fetch(apiUrl('/api/invoices/parse'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fileName, mimeType, base64Data }),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Invoice parsing failed (${res.status})`);
+  }
+  return data;
+}

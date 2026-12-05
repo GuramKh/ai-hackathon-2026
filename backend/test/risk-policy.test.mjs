@@ -5,6 +5,8 @@ import {
   VERIFIED_SOLANA_RECIPIENTS,
   VERIFIED_TBC_RECIPIENTS,
 } from '../src/agent/risk-policy.mjs';
+import { createFinPilotAgent } from '../src/agent/agent.mjs';
+import { createTbcBisService } from '../src/integrations/tbc/bis.mjs';
 
 test('evaluateToolRisk: read-only tools are always LOW and auto-approved', () => {
   const res = evaluateToolRisk({
@@ -145,4 +147,98 @@ test('evaluateToolRisk: batch transfer is always HIGH', () => {
   assert.equal(res.level, 'high');
   assert.equal(res.autoApprove, false);
   assert.ok(res.reasons.some((r) => /batch/i.test(r)));
+});
+
+test('FinPilotAgent: LOW-risk verified micro-transfer auto-executes while unverified IBAN pauses for HITL', async () => {
+  const bisService = createTbcBisService({ mode: 'demo' });
+
+  // 1) Verified vendor <= 500 GEL -> auto-approved & executed without HITL pause
+  let stepA = 0;
+  const lowAgent = createFinPilotAgent({
+    bisService,
+    llmProvider: {
+      provider: 'mock',
+      async nextTurn() {
+        stepA += 1;
+        if (stepA === 1) {
+          return {
+            type: 'tool_calls',
+            plan: 'Executing verified micro-transfer',
+            toolCalls: [
+              {
+                id: 'tc-low-1',
+                name: 'import_single_transfers',
+                args: {
+                  singleTransferOrders: [
+                    {
+                      transferExternalId: 'ext-low-1',
+                      transferType: 'TransferWithinBank',
+                      debitAccount: 'GE48TB7873440574631292',
+                      creditAccount: 'GE29TB7777777777777777',
+                      amount: 200,
+                      currency: 'GEL',
+                      description: 'Monthly cloud invoice',
+                    },
+                  ],
+                },
+              },
+            ],
+          };
+        }
+        return { type: 'final', content: 'Verified micro-transfer of 200 GEL completed.' };
+      },
+    },
+  });
+
+  const lowRun = await lowAgent.run({
+    prompt: 'Pay 200 GEL to GE29TB7777777777777777 for cloud invoice',
+  });
+  assert.equal(lowRun.status, 'completed');
+  assert.equal(lowRun.pendingApproval, null);
+  const autoEv = lowRun.trace.find((e) => e.type === 'risk_auto_approved');
+  assert.ok(autoEv, 'Expected risk_auto_approved event in trace');
+  assert.equal(autoEv.risk.level, 'low');
+  assert.equal(autoEv.risk.autoApprove, true);
+
+  // 2) Unverified IBAN (GE29TB9999999999999999) <= 500 GEL -> escalated to MEDIUM & paused for HITL
+  const medAgent = createFinPilotAgent({
+    bisService,
+    llmProvider: {
+      provider: 'mock',
+      async nextTurn() {
+        return {
+          type: 'tool_calls',
+          plan: 'Attempting transfer to unverified vendor',
+          toolCalls: [
+            {
+              id: 'tc-med-1',
+              name: 'import_single_transfers',
+              args: {
+                singleTransferOrders: [
+                  {
+                    transferExternalId: 'ext-med-1',
+                    transferType: 'TransferWithinBank',
+                    debitAccount: 'GE48TB7873440574631292',
+                    creditAccount: 'GE29TB9999999999999999',
+                    amount: 200,
+                    currency: 'GEL',
+                    description: 'Unverified vendor invoice',
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      },
+    },
+  });
+
+  const medRun = await medAgent.run({
+    prompt: 'Pay 200 GEL to GE29TB9999999999999999 for invoice',
+  });
+  assert.equal(medRun.status, 'awaiting_approval');
+  assert.ok(medRun.pendingApproval);
+  assert.equal(medRun.pendingApproval.risk.level, 'medium');
+  assert.equal(medRun.pendingApproval.risk.escalated, true);
+  assert.equal(medRun.pendingApproval.risk.autoApprove, false);
 });

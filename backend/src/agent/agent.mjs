@@ -351,15 +351,23 @@ export class FinPilotAgent {
               continue;
             }
 
+            const initialRisk = evaluateToolRisk({
+              toolName: call.name,
+              args: call.args,
+              userPrompt: runState.prompt,
+              toolMeta: tool,
+            });
+
             emit('tool_call', {
               step,
               toolCallId: call.id,
               toolName: call.name,
               args: call.args,
               requiresApproval: tool.requiresApproval,
+              risk: initialRisk,
             });
 
-            // HARD SAFETY GUARDRAIL: never execute approval-gated tools automatically
+            // HARD SAFETY GUARDRAIL: pre-validate all approval-gated tools and evaluate deterministic risk policy
             if (tool.requiresApproval) {
               let validatedArgs;
               try {
@@ -380,6 +388,7 @@ export class FinPilotAgent {
                   toolCallId: call.id,
                   toolName: call.name,
                   ok: false,
+                  risk: initialRisk,
                   error: errPayload,
                 });
 
@@ -418,6 +427,71 @@ export class FinPilotAgent {
                 return this.#serializeRun(runState);
               }
 
+              const risk = evaluateToolRisk({
+                toolName: call.name,
+                args: validatedArgs,
+                userPrompt: runState.prompt,
+                toolMeta: tool,
+              });
+
+              const summary = buildApprovalSummary(call.name, validatedArgs, {
+                solanaClient: this.#solanaClient,
+              });
+
+              // LOW-risk deterministic auto-approval path (all anti-hallucination checks passed)
+              if (risk.autoApprove) {
+                emit('risk_auto_approved', {
+                  step,
+                  toolCallId: call.id,
+                  toolName: call.name,
+                  risk,
+                  summary,
+                });
+
+                try {
+                  const executionResult = await this.#toolsRegistry.executeTool(
+                    call.name,
+                    validatedArgs,
+                  );
+                  emit('tool_result', {
+                    step,
+                    toolCallId: call.id,
+                    toolName: call.name,
+                    ok: true,
+                    risk,
+                    result: executionResult,
+                  });
+                  runState._messages.push({
+                    role: 'tool',
+                    toolCallId: call.id,
+                    toolName: call.name,
+                    content: executionResult,
+                  });
+                } catch (execErr) {
+                  const errPayload = {
+                    message: execErr.message,
+                    status: execErr.status || 500,
+                    code: execErr.code || 'TOOL_EXECUTION_ERROR',
+                  };
+                  emit('tool_result', {
+                    step,
+                    toolCallId: call.id,
+                    toolName: call.name,
+                    ok: false,
+                    risk,
+                    error: errPayload,
+                  });
+                  runState._messages.push({
+                    role: 'tool',
+                    toolCallId: call.id,
+                    toolName: call.name,
+                    content: { error: errPayload },
+                  });
+                }
+                continue;
+              }
+
+              // MEDIUM / HIGH risk: pause for Human-in-the-Loop approval
               const approvalId = `apr-${crypto.randomUUID().slice(0, 8)}`;
               const approval = {
                 approvalId,
@@ -425,9 +499,8 @@ export class FinPilotAgent {
                 toolCallId: call.id,
                 toolName: call.name,
                 args: validatedArgs,
-                summary: buildApprovalSummary(call.name, validatedArgs, {
-                  solanaClient: this.#solanaClient,
-                }),
+                summary,
+                risk,
                 status: 'pending',
                 decision: null,
                 reason: null,
@@ -450,7 +523,7 @@ export class FinPilotAgent {
                   ? `გადარიცხვა მომზადებულია და ელოდება თქვენს დადასტურებას (Approval ID: ${approvalId}).`
                   : `Transfer prepared and paused awaiting your explicit approval (Approval ID: ${approvalId}).`;
 
-              emit('approval_required', { approval: structuredClone(approval) });
+              emit('approval_required', { approval: structuredClone(approval), risk });
               emit('assistant_message', { content: runState.reply });
               return this.#serializeRun(runState);
             }

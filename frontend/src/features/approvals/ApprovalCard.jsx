@@ -1,8 +1,14 @@
 import React, { useState } from 'react';
 import { formatMoney, localizeTransferType } from '../../i18n/translations.js';
 
+function truncateHash(val, start = 8, end = 6) {
+  if (!val || val.length <= start + end + 3) return val || '—';
+  return `${val.slice(0, start)}…${val.slice(-end)}`;
+}
+
 export default function ApprovalCard({ approval, t, onDecision, busy }) {
   const [reason, setReason] = useState('');
+  const [copiedKey, setCopiedKey] = useState('');
 
   if (!approval) return null;
 
@@ -11,11 +17,23 @@ export default function ApprovalCard({ approval, t, onDecision, busy }) {
   const isPending = approval.status === 'pending';
   const isApproved = approval.status === 'approved';
   const isRejected = approval.status === 'rejected';
+  const isResolved = isApproved || isRejected;
 
   const orders = summary.orders || [];
   const primaryCurrency = isSolana ? 'SOL' : summary.currencies?.[0] || orders[0]?.currency || 'GEL';
   const executionData = approval.executionResult?.data;
   const solanaTx = isSolana ? approval.executionResult : null;
+
+  const handleCopy = async (key, text) => {
+    if (!text) return;
+    try {
+      await navigator.clipboard?.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(''), 1600);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
 
   const tbcReferenceId =
     executionData?.batchTransferId ||
@@ -58,20 +76,51 @@ export default function ApprovalCard({ approval, t, onDecision, busy }) {
         ? t.solanaApprovalSubtitle
         : t.approvalSubtitle;
 
+  const recipientAddr = summary.toAddress || approval.args?.toAddress || '';
+  const risk = approval.risk || null;
+  const riskLevel = risk?.level || null;
+
   return (
     <div
       className={`approval-card ${
-        isApproved ? 'approval-approved' : isRejected ? 'approval-rejected' : 'approval-pending'
+        isApproved
+          ? 'approval-approved approval-compact'
+          : isRejected
+            ? 'approval-rejected approval-compact'
+            : 'approval-pending'
       }`}
     >
       <div className="approval-header">
-        <div>
-          <span className={headerBadgeClass}>{headerBadgeText}</span>
+        <div className="approval-header-main">
+          <div className="approval-badge-row">
+            <span className={headerBadgeClass}>{headerBadgeText}</span>
+            {riskLevel && (
+              <span className={`risk-pill risk-${riskLevel}`}>
+                {t.riskLevelLabels?.[riskLevel] || riskLevel.toUpperCase()}
+              </span>
+            )}
+            {risk?.escalated && (
+              <span className="risk-pill risk-escalated">
+                {t.riskEscalatedLabel}
+              </span>
+            )}
+            <code className="approval-id">{approval.approvalId}</code>
+          </div>
           <h3>{headerTitle}</h3>
-          <p className="muted">{headerSubtitle}</p>
+          {!isResolved && <p className="muted approval-sub">{headerSubtitle}</p>}
         </div>
-        <code className="approval-id">{approval.approvalId}</code>
       </div>
+
+      {risk?.reasons?.length > 0 && !isResolved && (
+        <div className={`approval-risk-box risk-box-${riskLevel || 'medium'}`}>
+          <span className="field-label">{t.riskReasonsLabel}</span>
+          <ul className="approval-risk-reasons">
+            {risk.reasons.map((r, i) => (
+              <li key={i}>{r}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {isSolana ? (
         <div className="approval-grid">
@@ -89,8 +138,19 @@ export default function ApprovalCard({ approval, t, onDecision, busy }) {
           </div>
           <div>
             <span className="field-label">{t.solanaRecipientLabel}</span>
-            <div className="field-value">
-              <code className="solana-code-wrap">{summary.toAddress || approval.args?.toAddress || '—'}</code>
+            <div className="field-value solana-inline-field">
+              <code className="solana-code-wrap" title={recipientAddr}>
+                {truncateHash(recipientAddr, 8, 6)}
+              </code>
+              {recipientAddr && (
+                <button
+                  type="button"
+                  className="btn-copy"
+                  onClick={() => handleCopy('recipient', recipientAddr)}
+                >
+                  {copiedKey === 'recipient' ? t.copiedLabel : t.copyLabel}
+                </button>
+              )}
             </div>
           </div>
           <div>
@@ -190,21 +250,32 @@ export default function ApprovalCard({ approval, t, onDecision, busy }) {
         <div className="approval-outcome outcome-ok">
           <strong>{isSolana ? t.solanaExecutedBanner : t.executedBanner}</strong>
           {isSolana && solanaTx?.signature && (
-            <div className="solana-outcome-details">
-              <span>
+            <div className="solana-outcome-row">
+              <span className="solana-sig-chip">
                 {t.solanaSignatureLabel}:{' '}
-                <code className="solana-code-wrap">{solanaTx.signature}</code>
+                <code className="solana-code-wrap" title={solanaTx.signature}>
+                  {truncateHash(solanaTx.signature, 8, 8)}
+                </code>
               </span>
-              {solanaTx.explorerUrl && (
-                <a
-                  href={solanaTx.explorerUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="btn btn-solana-explorer"
+              <div className="solana-outcome-actions">
+                <button
+                  type="button"
+                  className="btn-copy"
+                  onClick={() => handleCopy('sig', solanaTx.signature)}
                 >
-                  {t.solanaExplorerTxLabel} ↗
-                </a>
-              )}
+                  {copiedKey === 'sig' ? t.copiedLabel : t.copyLabel}
+                </button>
+                {solanaTx.explorerUrl && (
+                  <a
+                    href={solanaTx.explorerUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn btn-solana-explorer"
+                  >
+                    {t.solanaExplorerTxLabel} ↗
+                  </a>
+                )}
+              </div>
             </div>
           )}
           {!isSolana && tbcReferenceId && (

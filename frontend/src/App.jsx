@@ -9,9 +9,23 @@ import {
 } from './api/client.js';
 import AccountCards from './features/treasury/AccountCards.jsx';
 import ApprovalCard from './features/approvals/ApprovalCard.jsx';
+import HistoryDrawer from './features/agent/HistoryDrawer.jsx';
 import MarkdownSummary from './features/agent/MarkdownSummary.jsx';
 import TraceTimeline from './features/agent/TraceTimeline.jsx';
 import { COPY } from './i18n/translations.js';
+
+const HISTORY_STORAGE_KEY = 'finpilot.runHistory.v1';
+const MAX_HISTORY_RUNS = 25;
+
+function loadSavedHistory() {
+  try {
+    const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.slice(0, MAX_HISTORY_RUNS) : [];
+  } catch {
+    return [];
+  }
+}
 
 export default function App() {
   const [lang, setLang] = useState('en');
@@ -30,8 +44,27 @@ export default function App() {
   const [reply, setReply] = useState('');
   const [activeApproval, setActiveApproval] = useState(null);
   const [approvalBusy, setApprovalBusy] = useState(false);
+  const [runHistory, setRunHistory] = useState(loadSavedHistory);
+  const [activeRunId, setActiveRunId] = useState(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   const abortRef = useRef(null);
+  const activeRunIdRef = useRef(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(runHistory.slice(0, MAX_HISTORY_RUNS)));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [runHistory]);
+
+  const upsertRunHistory = useCallback((entry) => {
+    setRunHistory((prev) => {
+      const filtered = prev.filter((r) => r.id !== entry.id);
+      return [entry, ...filtered].slice(0, MAX_HISTORY_RUNS);
+    });
+  }, []);
 
   const loadDashboard = useCallback(async () => {
     setLoadingOverview(true);
@@ -77,6 +110,11 @@ export default function App() {
     const controller = new AbortController();
     abortRef.current = controller;
 
+    const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const timestamp = new Date().toISOString();
+    activeRunIdRef.current = runId;
+    setActiveRunId(runId);
+
     setPrompt(cleaned);
     setIsRunning(true);
     setEvents([]);
@@ -84,39 +122,87 @@ export default function App() {
     setActiveApproval(null);
     setBackendError('');
 
+    let latestEvents = [];
+    let latestReply = '';
+    let latestApproval = null;
+    let latestStatus = 'pending';
+
+    upsertRunHistory({
+      id: runId,
+      prompt: cleaned,
+      timestamp,
+      status: latestStatus,
+      reply: '',
+      activeApproval: null,
+      events: [],
+    });
+
     try {
       await streamAgentRun(cleaned, {
         lang,
         signal: controller.signal,
         onEvent: (ev) => {
-          setEvents((prev) => [...prev, ev]);
+          latestEvents = [...latestEvents, ev];
+          setEvents(latestEvents);
           if (ev.type === 'approval_required' && ev.approval) {
+            latestApproval = ev.approval;
+            latestStatus = 'pending';
             setActiveApproval(ev.approval);
           }
           if (ev.type === 'assistant_message' && ev.content) {
+            latestReply = ev.content;
             setReply(ev.content);
           }
         },
         onDone: (finalRun) => {
-          if (finalRun?.reply) setReply(finalRun.reply);
-          if (finalRun?.pendingApproval) setActiveApproval(finalRun.pendingApproval);
+          if (finalRun?.reply) {
+            latestReply = finalRun.reply;
+            setReply(finalRun.reply);
+          }
+          if (finalRun?.pendingApproval) {
+            latestApproval = finalRun.pendingApproval;
+            setActiveApproval(finalRun.pendingApproval);
+          }
           if (Array.isArray(finalRun?.trace) && finalRun.trace.length > 0) {
+            latestEvents = finalRun.trace;
             setEvents(finalRun.trace);
           }
+          latestStatus = latestApproval
+            ? latestApproval.status === 'pending'
+              ? 'pending'
+              : latestApproval.status
+            : 'completed';
+          upsertRunHistory({
+            id: runId,
+            prompt: cleaned,
+            timestamp,
+            status: latestStatus,
+            reply: latestReply,
+            activeApproval: latestApproval,
+            events: latestEvents,
+          });
         },
       });
     } catch (err) {
       if (err.name !== 'AbortError') {
         setBackendError(err.message);
-        setEvents((prev) => [
-          ...prev,
-          {
-            seq: prev.length + 1,
-            type: 'error',
-            timestamp: new Date().toISOString(),
-            message: err.message,
-          },
-        ]);
+        const errEvent = {
+          seq: latestEvents.length + 1,
+          type: 'error',
+          timestamp: new Date().toISOString(),
+          message: err.message,
+        };
+        latestEvents = [...latestEvents, errEvent];
+        setEvents(latestEvents);
+        upsertRunHistory({
+          id: runId,
+          prompt: cleaned,
+          timestamp,
+          status: 'error',
+          reply: latestReply,
+          activeApproval: latestApproval,
+          events: latestEvents,
+        });
       }
     } finally {
       setIsRunning(false);
@@ -134,14 +220,59 @@ export default function App() {
     try {
       const { approval, run } = await resolveApproval(approvalId, { decision, reason });
       setActiveApproval(approval);
+      const nextEvents = run?.trace || events;
+      const nextReply = run?.reply || reply;
       if (run?.trace) setEvents(run.trace);
       if (run?.reply) setReply(run.reply);
+
+      const currentId = activeRunIdRef.current;
+      if (currentId) {
+        const nextStatus =
+          approval?.status === 'approved' || decision === 'approve'
+            ? 'approved'
+            : approval?.status === 'rejected' || decision === 'reject'
+              ? 'rejected'
+              : 'completed';
+        setRunHistory((prev) => {
+          const existing = prev.find((r) => r.id === currentId);
+          const updated = {
+            id: currentId,
+            prompt: existing?.prompt || prompt,
+            timestamp: existing?.timestamp || new Date().toISOString(),
+            status: nextStatus,
+            reply: nextReply,
+            activeApproval: approval,
+            events: nextEvents,
+          };
+          return [updated, ...prev.filter((r) => r.id !== currentId)].slice(0, MAX_HISTORY_RUNS);
+        });
+      }
       await loadDashboard();
     } catch (err) {
       setBackendError(err.message);
     } finally {
       setApprovalBusy(false);
     }
+  };
+
+  const handleSelectHistoryRun = (run) => {
+    if (!run) return;
+    abortRef.current?.abort();
+    setIsRunning(false);
+    activeRunIdRef.current = run.id;
+    setActiveRunId(run.id);
+    setPrompt(run.prompt || '');
+    setReply(run.reply || '');
+    setActiveApproval(run.activeApproval || null);
+    setEvents(Array.isArray(run.events) ? run.events : []);
+    setBackendError('');
+    setDrawerOpen(false);
+  };
+
+  const handleClearHistory = () => {
+    setRunHistory([]);
+    setActiveRunId(null);
+    activeRunIdRef.current = null;
   };
 
   const tbcMode = (health?.tbcMode || overview?.mode || 'demo').toUpperCase();
@@ -151,6 +282,18 @@ export default function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
+          <button
+            type="button"
+            className="hamburger-btn"
+            onClick={() => setDrawerOpen(true)}
+            aria-label={t.historyButtonLabel}
+            title={t.historyButtonLabel}
+          >
+            <span aria-hidden="true">☰</span>
+            {runHistory.length > 0 && (
+              <span className="hamburger-badge">{runHistory.length}</span>
+            )}
+          </button>
           <div className="brand-mark" aria-hidden="true">
             FP
           </div>
@@ -281,6 +424,16 @@ export default function App() {
           </div>
         </div>
       </main>
+
+      <HistoryDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        runs={runHistory}
+        activeRunId={activeRunId}
+        onSelectRun={handleSelectHistoryRun}
+        onClearHistory={handleClearHistory}
+        t={t}
+      />
     </div>
   );
 }

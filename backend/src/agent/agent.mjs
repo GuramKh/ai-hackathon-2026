@@ -8,6 +8,7 @@
 
 import crypto from 'node:crypto';
 import { createLlmProvider, isGeorgianText } from './llm-provider.mjs';
+import { evaluateToolRisk } from './risk-policy.mjs';
 import { createTbcTools } from './tools.mjs';
 import { createTbcBisService } from '../integrations/tbc/bis.mjs';
 import { createTbcFxService } from '../integrations/tbc/fx.mjs';

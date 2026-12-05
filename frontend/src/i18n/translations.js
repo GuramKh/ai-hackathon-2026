@@ -27,6 +27,19 @@ export const COPY = {
     solanaExplorerTxLabel: 'View on Solana Explorer (Devnet)',
     copyLabel: 'Copy',
     copiedLabel: 'Copied!',
+    historyButtonLabel: 'Open run history',
+    historyTitle: 'Run History',
+    historyEmpty: 'No saved runs yet. Execute a command or demo chip to record history.',
+    historyClearButton: 'Clear History',
+    historyCloseLabel: 'Close history drawer',
+    historyEventsLabel: 'events',
+    historyStatuses: {
+      completed: 'Completed',
+      approved: 'Approved',
+      rejected: 'Rejected',
+      pending: 'Awaiting Approval',
+      error: 'Blocked / Error',
+    },
     offlineBanner: 'Backend unreachable — start the API server with `cd backend && npm start`.',
     requestErrorBanner: 'Request failed',
     liquidityTitle: 'Multi-Currency Liquidity & Risk Overview',
@@ -96,6 +109,15 @@ export const COPY = {
     traceTitle: 'Live Agent Reasoning & Tool-Call Trace',
     traceEmpty: 'SSE events will stream here in real time.',
     payloadToggle: 'Inspect JSON payload',
+    riskPolicyLabel: 'Risk Policy',
+    riskAutoApprovedLabel: 'Auto-Approved',
+    riskEscalatedLabel: 'Escalated',
+    riskReasonsLabel: 'Policy Rationale',
+    riskLevelLabels: {
+      low: 'LOW RISK',
+      medium: 'MEDIUM RISK',
+      high: 'HIGH RISK',
+    },
     approvalTitle: 'Human-in-the-Loop Transfer Approval Required',
     approvalSubtitle: 'Execution is paused. TBC BIS pre-flight guardrails passed.',
     approvalApprovedTitle: 'Transfer Approved & Submitted',
@@ -135,6 +157,7 @@ export const COPY = {
       tool_call: 'tool_call',
       tool_result: 'tool_result',
       risk_alert: 'risk_alert',
+      risk_auto_approved: 'risk_auto_approved',
       approval_required: 'approval_required',
       approval_resolved: 'approval_resolved',
       assistant_message: 'assistant_message',
@@ -170,6 +193,19 @@ export const COPY = {
     solanaExplorerTxLabel: 'ნახვა Solana Explorer-ზე (Devnet)',
     copyLabel: 'კოპირება',
     copiedLabel: 'დაკოპირდა!',
+    historyButtonLabel: 'ისტორიის გახსნა',
+    historyTitle: 'გაშვებების ისტორია',
+    historyEmpty: 'შენახული გაშვებები ჯერ არ არის. გაუშვით ბრძანება ან დემო სცენარი.',
+    historyClearButton: 'ისტორიის გასუფთავება',
+    historyCloseLabel: 'ისტორიის დახურვა',
+    historyEventsLabel: 'მოვლენა',
+    historyStatuses: {
+      completed: 'დასრულებული',
+      approved: 'დადასტურებული',
+      rejected: 'უარყოფილი',
+      pending: 'მოლოდინში',
+      error: 'შეცდომა / დაბლოკილი',
+    },
     offlineBanner: 'სერვერთან კავშირი ვერ დამყარდა — გაუშვით `cd backend && npm start`.',
     requestErrorBanner: 'მოთხოვნა ვერ შესრულდა',
     liquidityTitle: 'მულტისავალუტო ლიკვიდობა და რისკების მიმოხილვა',
@@ -239,6 +275,15 @@ export const COPY = {
     traceTitle: 'აგენტის მსჯელობა და Tool-Call ტრეისი (SSE)',
     traceEmpty: 'SSE მოვლენები რეალურ დროში გამოჩნდება აქ.',
     payloadToggle: 'JSON მონაცემების ნახვა',
+    riskPolicyLabel: 'რისკის პოლიტიკა',
+    riskAutoApprovedLabel: 'ავტო-დამტკიცებული',
+    riskEscalatedLabel: 'ესკალირებული',
+    riskReasonsLabel: 'პოლიტიკის დასაბუთება',
+    riskLevelLabels: {
+      low: 'დაბალი რისკი',
+      medium: 'საშუალო რისკი',
+      high: 'მაღალი რისკი',
+    },
     approvalTitle: 'საჭიროა ადამიანის დადასტურება (HITL)',
     approvalSubtitle: 'გადარიცხვა დაპაუზებულია. TBC BIS ვალიდაცია წარმატებით გაიარა.',
     approvalApprovedTitle: 'გადარიცხვა დადასტურდა და გაიგზავნა',
@@ -278,6 +323,7 @@ export const COPY = {
       tool_call: 'ინსტრუმენტი',
       tool_result: 'შედეგი',
       risk_alert: 'რისკი',
+      risk_auto_approved: 'ავტო-დამტკიცება',
       approval_required: 'დადასტურება',
       approval_resolved: 'გადაწყვეტილება',
       assistant_message: 'შეჯამება',
@@ -361,6 +407,10 @@ export function localizeTraceEvent(ev, lang) {
         : ka
           ? 'გამოვლინდა ხაზინის რისკი'
           : 'Treasury risk detected';
+    case 'risk_auto_approved':
+      return ka
+        ? `დაბალი რისკი — ავტომატურად დამტკიცდა: ${ev.toolName}`
+        : `Low-risk policy auto-approved: ${ev.toolName}`;
     case 'approval_required':
       return ka
         ? `დაპაუზდა ადამიანის დადასტურებისთვის (${ev.approval?.approvalId}) — ${ev.approval?.toolName}`

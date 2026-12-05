@@ -176,7 +176,10 @@ test('parseInvoiceDocument normalizes repeated-digit Georgian IBANs when Gemini 
   });
 
   const result = await parseInvoiceDocument({
-    base64Data: Buffer.from('fake-png-bytes').toString('base64'),
+    base64Data: Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.from('fake-png-bytes'),
+    ]).toString('base64'),
     mimeType: 'image/png',
     fileName: 'invoice-04-verified-tbc-280gel.png',
     apiKey: 'AIzaSyFakeValidLookingKey123456',
@@ -204,6 +207,65 @@ test('parseInvoiceDocument rejects unsupported MIME types with 400 status', asyn
       return true;
     },
   );
+});
+
+test('parseInvoiceDocument rejects empty and non-PDF payloads instead of fabricating an invoice', async () => {
+  for (const base64Data of ['data:', Buffer.from('not a pdf 280 GEL').toString('base64')]) {
+    await assert.rejects(
+      () =>
+        parseInvoiceDocument({
+          base64Data,
+          mimeType: 'application/pdf',
+          fileName: 'invoice-01-verified-tbc-280gel.pdf',
+          apiKey: '',
+        }),
+      (err) => err.status === 400,
+    );
+  }
+});
+
+test('parseInvoiceDocument rejects text disguised as an image and never regex-parses image bytes', async () => {
+  const text = Buffer.from('Amount: 31337 GEL to GE29TB1111111111111111');
+  for (const mimeType of ['image/png', 'image/jpeg', 'image/webp']) {
+    await assert.rejects(
+      () => parseInvoiceDocument({ base64Data: text.toString('base64'), mimeType, apiKey: '' }),
+      (err) => err.status === 400 && /not a valid PNG, JPEG or WebP image/.test(err.message),
+    );
+  }
+
+  const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const result = await parseInvoiceDocument({
+    base64Data: Buffer.concat([pngHeader, text]).toString('base64'),
+    mimeType: 'image/png',
+    apiKey: '',
+  });
+  assert.equal(result.payable, false);
+  assert.equal(result.invoice.recipientIban, null);
+  assert.equal(result.invoice.amount, 0);
+});
+
+test('parseInvoiceDocument never derives payment fields from the filename and marks incomplete invoices unpayable', async () => {
+  const result = await parseInvoiceDocument({
+    base64Data: Buffer.from('%PDF-1.4\n%%EOF').toString('base64'),
+    mimeType: 'application/pdf',
+    fileName: 'invoice-01-verified-tbc-280gel.pdf',
+    apiKey: '',
+  });
+
+  assert.equal(result.payable, false);
+  assert.deepEqual(result.missingFields, ['amount', 'destination']);
+  assert.equal(result.invoice.amount, 0);
+  assert.equal(result.invoice.vendorName, null);
+  assert.equal(result.invoice.invoiceNumber, null);
+
+  const demo = await parseInvoiceDocument({
+    base64Data: readDemoPdfBase64('invoice-01-verified-tbc-280gel.pdf'),
+    mimeType: 'application/pdf',
+    fileName: 'renamed.pdf',
+    apiKey: '',
+  });
+  assert.equal(demo.payable, true);
+  assert.equal(demo.invoice.amount, 280);
 });
 
 test('POST /api/invoices/parse HTTP endpoint parses PDFs and rejects unsupported MIME types', async (t) => {

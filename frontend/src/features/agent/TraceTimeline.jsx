@@ -1,5 +1,5 @@
 import React from 'react';
-import { localizeTraceEvent } from '../../i18n/translations.js';
+import { localizeRiskReason, localizeTraceEvent } from '../../i18n/translations.js';
 
 const EVENT_BADGE_CLASS = {
   run_started: 'ev-neutral',
@@ -70,7 +70,7 @@ export default function TraceTimeline({ events, lang, t }) {
                 </div>
                 <div className="trace-summary">{localizeTraceEvent(ev, lang)}</div>
                 {ev.type === 'risk_auto_approved' && evRisk?.reasons?.length > 0 && (
-                  <div className="trace-risk-reason">{evRisk.reasons[0]}</div>
+                  <div className="trace-risk-reason">{localizeRiskReason(evRisk.reasons[0], lang)}</div>
                 )}
                 <details className="trace-details">
                   <summary>{t.payloadToggle}</summary>

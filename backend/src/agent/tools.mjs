@@ -5,8 +5,9 @@
  */
 
 import { createTbcBisService } from '../integrations/tbc/bis.mjs';
-import { createTbcFxService } from '../integrations/tbc/fx.mjs';
+import { computeConsolidatedGel, createTbcFxService } from '../integrations/tbc/fx.mjs';
 import { createSolanaDevnetClient } from '../integrations/solana/client.mjs';
+import { DEMO_ACCOUNTS } from '../integrations/tbc/demo-fixtures.mjs';
 import {
   MAX_ADDITIONAL_DESCRIPTION_LENGTH,
   MAX_BATCH_TRANSFER_ORDERS,
@@ -366,6 +367,54 @@ export function createTbcTools(
         args.rateType === 'nbg'
           ? fxService.convertOfficial(args)
           : fxService.convertCommercial(args),
+    },
+    {
+      name: 'get_consolidated_gel_position',
+      category: 'fx',
+      requiresApproval: false,
+      description:
+        'Compute the exact consolidated GEL position of a TBC account across GEL, USD and EUR: cash net worth (from currentBalance) and available liquidity (from availableBalance, includes overdraft), valued at TBC commercial buy rates and NBG official rates, with a per-currency breakdown. Use this for any net worth or liquidity total instead of adding up converted balances yourself.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          iban: {
+            type: 'string',
+            description: `Account IBAN (defaults to ${DEMO_ACCOUNTS.PRIMARY}).`,
+          },
+        },
+      },
+      execute: async ({ iban = DEMO_ACCOUNTS.PRIMARY } = {}) => {
+        const currencies = ['GEL', 'USD', 'EUR'];
+        const [balanceEntries, commercialRes, officialRes] = await Promise.all([
+          Promise.all(
+            currencies.map(async (currency) => {
+              const res = await bisService.getAccountBalance({ iban, currency });
+              return [currency, res.data];
+            }),
+          ),
+          fxService.getCommercialRates({ currencies: ['USD', 'EUR'] }),
+          fxService.getOfficialRates({ currencies: ['USD', 'EUR'] }),
+        ]);
+        const balances = Object.fromEntries(balanceEntries);
+        const consolidated = computeConsolidatedGel(balances, commercialRes.data, officialRes.data);
+        return {
+          iban,
+          balances,
+          cashNetWorthGel: {
+            tbcCommercialBuy: consolidated.byCommercialBuy.currentBalance,
+            nbgOfficial: consolidated.byOfficialRate.currentBalance,
+          },
+          availableLiquidityGel: {
+            tbcCommercialBuy: consolidated.byCommercialBuy.availableBalance,
+            nbgOfficial: consolidated.byOfficialRate.availableBalance,
+          },
+          breakdown: {
+            tbcCommercialBuy: consolidated.byCommercialBuy.breakdown,
+            nbgOfficial: consolidated.byOfficialRate.breakdown,
+          },
+        };
+      },
     },
     {
       name: 'get_solana_treasury_balance',

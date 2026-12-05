@@ -6,6 +6,7 @@
  */
 
 import http from 'node:http';
+import { pathToFileURL } from 'node:url';
 import { computeRiskAlertsFromBalance, createFinPilotAgent } from '../agent/agent.mjs';
 import { parseInvoiceDocument } from '../agent/invoice-parser.mjs';
 import { createLlmProvider } from '../agent/llm-provider.mjs';
@@ -121,14 +122,24 @@ async function readJsonBody(req) {
   let totalBytes = 0;
   const maxBytes = 8 * 1024 * 1024; // 8 MiB
 
+  let tooLarge = false;
+
+  // Keep draining an oversized body so the client receives the 413 response
+  // instead of a reset connection ("Failed to fetch").
   for await (const chunk of req) {
     totalBytes += chunk.length;
     if (totalBytes > maxBytes) {
-      const err = new Error('Request body exceeds 8 MiB limit.');
-      err.status = 413;
-      throw err;
+      tooLarge = true;
+      chunks.length = 0;
+      continue;
     }
     chunks.push(chunk);
+  }
+
+  if (tooLarge) {
+    const err = new Error('Request body exceeds 8 MiB limit.');
+    err.status = 413;
+    throw err;
   }
 
   const raw = Buffer.concat(chunks).toString('utf8').trim();
@@ -258,6 +269,17 @@ export function createServer({
           mimeType: body.mimeType,
           base64Data: body.base64Data,
         });
+        const inv = parsed?.invoice;
+        const priorPayment =
+          inv?.invoiceNumber && typeof resolvedAgent.findPaidInvoice === 'function'
+            ? resolvedAgent.findPaidInvoice({
+                invoiceNumber: inv.invoiceNumber,
+                destination: inv.rail === 'solana' ? inv.solanaAddress : inv.recipientIban,
+              })
+            : null;
+        if (priorPayment) {
+          return sendJson(res, 200, { ...parsed, payable: false, alreadyPaid: priorPayment });
+        }
         return sendJson(res, 200, parsed);
       }
 
@@ -355,7 +377,7 @@ export function createServer({
   return server;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT) || DEFAULT_PORT;
   const server = createServer();
   server.listen(port, () => {

@@ -20,6 +20,23 @@ export const ALLOWED_INVOICE_MIME_TYPES = Object.freeze([
 
 const ALLOWED_MIME_SET = new Set(ALLOWED_INVOICE_MIME_TYPES);
 
+function hasImageSignature(bytes, mime) {
+  if (mime === 'image/png') {
+    return bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  }
+  if (mime === 'image/jpeg') {
+    return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (mime === 'image/webp') {
+    return (
+      bytes.length >= 12 &&
+      bytes.subarray(0, 4).toString('latin1') === 'RIFF' &&
+      bytes.subarray(8, 12).toString('latin1') === 'WEBP'
+    );
+  }
+  return false;
+}
+
 // ~6 MiB base64 payload ceiling (leaves headroom under the 8 MiB JSON body limit)
 export const MAX_INVOICE_BASE64_BYTES = 6 * 1024 * 1024;
 
@@ -137,8 +154,8 @@ function extractIbansFromText(text) {
   return [...new Set(matches)];
 }
 
-function parseAmountAndCurrency(text, fileName = '') {
-  const combined = `${text || ''}\n${fileName || ''}`;
+function parseAmountAndCurrency(text) {
+  const combined = String(text || '');
 
   // 1. Prefer labeled total/amount lines
   const labeledPatterns = [
@@ -175,19 +192,11 @@ function parseAmountAndCurrency(text, fileName = '') {
     }
   }
 
-  // 3. Filename compact hint like `280gel`, `1450gel`, `0.01sol`
-  const fileHint = String(fileName || '').match(/(\d+(?:\.\d{1,6})?)\s*(gel|usd|eur|sol)/i);
-  if (fileHint) {
-    const amount = Number(fileHint[1]);
-    if (Number.isFinite(amount) && amount > 0) {
-      return { amount, currency: fileHint[2].toUpperCase() };
-    }
-  }
-
   return { amount: null, currency: null };
 }
 
-function parseInvoiceFallback({ base64Data, fileName = 'invoice' }) {
+// Only document contents are trusted; the filename is never used to invent amounts, vendors or numbers.
+function parseInvoiceFallback({ base64Data }) {
   const buffer = Buffer.from(base64Data, 'base64');
   const text = extractReadableTextFromBytes(buffer);
   const lines = text
@@ -197,16 +206,16 @@ function parseInvoiceFallback({ base64Data, fileName = 'invoice' }) {
 
   const solanaAddress = extractSolanaAddressFromText(text);
   const ibans = extractIbansFromText(text);
-  const { amount: parsedAmount, currency: parsedCurrency } = parseAmountAndCurrency(text, fileName);
+  const { amount: parsedAmount, currency: parsedCurrency } = parseAmountAndCurrency(text);
 
   const isSolana =
     Boolean(solanaAddress) ||
     parsedCurrency === 'SOL' ||
-    /\b(solana|devnet|sol)\b/i.test(`${text}\n${fileName}`);
+    /\b(solana|devnet)\b/i.test(text);
 
   const rail = isSolana ? 'solana' : 'tbc';
   const currency = parsedCurrency || (rail === 'solana' ? 'SOL' : 'GEL');
-  const amount = parsedAmount ?? (rail === 'solana' ? 0.01 : 0);
+  const amount = parsedAmount ?? 0;
 
   // Resolve recipient & debit IBANs
   let recipientIban = null;
@@ -233,9 +242,8 @@ function parseInvoiceFallback({ base64Data, fileName = 'invoice' }) {
   // Invoice number
   const invMatch =
     text.match(/(?:Invoice\s*(?:#|No\.?|Number)?\s*[:#-]?\s*)#?((?:INV|SOL|DOC)-[A-Z0-9-]+|[A-Z]{2,5}-\d{4}-\d+)/i) ||
-    text.match(/#((?:INV|SOL|DOC)-[A-Z0-9-]+)/i) ||
-    String(fileName).match(/((?:inv|sol)[-_]\d{2,4}[-_]\d+)/i);
-  const invoiceNumber = invMatch ? invMatch[1].toUpperCase().replace(/^#/, '') : 'INV-2026-001';
+    text.match(/#((?:INV|SOL|DOC)-[A-Z0-9-]+)/i);
+  const invoiceNumber = invMatch ? invMatch[1].toUpperCase().replace(/^#/, '') : null;
 
   // Due date
   const dueMatch =
@@ -252,14 +260,12 @@ function parseInvoiceFallback({ base64Data, fileName = 'invoice' }) {
     const companyLine = lines.find((line) =>
       /\b(LLC|JSC|Ltd\.?|Inc\.?|Corp\.?|Group|Studio|Services|Solutions|GmbH)\b/i.test(line),
     );
-    vendorName = companyLine || fileName.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim() || 'Unknown Vendor';
+    vendorName = companyLine || null;
   }
 
   // Description
   const descMatch = text.match(/(?:Description|Service|Memo|For|Details)\s*[:]\s*([^\n\r]+)/i);
-  const description = descMatch
-    ? descMatch[1].trim()
-    : `Invoice #${invoiceNumber} (${vendorName})`;
+  const description = descMatch ? descMatch[1].trim() : null;
 
   const hasDestination = rail === 'solana' ? Boolean(solanaAddress) : Boolean(recipientIban);
   const confidence = amount > 0 && hasDestination ? 0.85 : 0.45;
@@ -315,22 +321,18 @@ function normalizeInvoice(raw = {}) {
   const amount = Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : 0;
 
   const vendorName =
-    typeof raw.vendorName === 'string' && raw.vendorName.trim()
-      ? raw.vendorName.trim()
-      : 'Unknown Vendor';
+    typeof raw.vendorName === 'string' && raw.vendorName.trim() ? raw.vendorName.trim() : null;
 
   const invoiceNumber =
     typeof raw.invoiceNumber === 'string' && raw.invoiceNumber.trim()
       ? raw.invoiceNumber.trim().replace(/^#/, '')
-      : 'INV-2026-001';
+      : null;
 
   const dueDate =
     typeof raw.dueDate === 'string' && raw.dueDate.trim() ? raw.dueDate.trim() : null;
 
   const description =
-    typeof raw.description === 'string' && raw.description.trim()
-      ? raw.description.trim()
-      : `Invoice #${invoiceNumber} (${vendorName})`;
+    typeof raw.description === 'string' && raw.description.trim() ? raw.description.trim() : null;
 
   const rawConfidence = Number(raw.confidence);
   const confidence =
@@ -353,18 +355,43 @@ function normalizeInvoice(raw = {}) {
   };
 }
 
+function invoiceRef(invoice) {
+  const vendor = invoice.vendorName || 'Unknown Vendor';
+  return invoice.invoiceNumber ? `Invoice #${invoice.invoiceNumber} (${vendor})` : `invoice (${vendor})`;
+}
+
+function invoiceRefKa(invoice) {
+  const vendor = invoice.vendorName || 'Unknown Vendor';
+  return invoice.invoiceNumber
+    ? `ინვოისისთვის #${invoice.invoiceNumber} (${vendor})`
+    : `ინვოისისთვის (${vendor})`;
+}
+
+/**
+ * Lists required payment fields that could not be extracted. An invoice with any
+ * missing field must never be offered as payable.
+ */
+export function findMissingInvoiceFields(invoice) {
+  const missing = [];
+  if (!(typeof invoice.amount === 'number' && invoice.amount > 0)) missing.push('amount');
+  if (invoice.rail === 'solana' ? !invoice.solanaAddress : !invoice.recipientIban) {
+    missing.push('destination');
+  }
+  return missing;
+}
+
 function buildSuggestedPrompts(invoice) {
   if (invoice.rail === 'solana') {
     const dest = invoice.solanaAddress || 'UNKNOWN_SOLANA_ADDRESS';
-    const suggestedPromptEn = `Pay contractor ${invoice.amount} SOL to ${dest} for Invoice #${invoice.invoiceNumber} (${invoice.vendorName}) (Solana Devnet)`;
-    const suggestedPromptKa = `გადაუხადე კონტრაქტორს ${invoice.amount} SOL მისამართზე ${dest} ინვოისისთვის #${invoice.invoiceNumber} (${invoice.vendorName}) (Solana Devnet)`;
+    const suggestedPromptEn = `Pay contractor ${invoice.amount} SOL to ${dest} for ${invoiceRef(invoice)} (Solana Devnet)`;
+    const suggestedPromptKa = `გადაუხადე კონტრაქტორს ${invoice.amount} SOL მისამართზე ${dest} ${invoiceRefKa(invoice)} (Solana Devnet)`;
     return { suggestedPromptEn, suggestedPromptKa };
   }
 
   const debit = invoice.debitAccount || DEMO_ACCOUNTS.PRIMARY;
   const credit = invoice.recipientIban || 'UNKNOWN_IBAN';
-  const suggestedPromptEn = `Transfer ${invoice.amount} ${invoice.currency} from ${debit} to ${credit} for Invoice #${invoice.invoiceNumber} (${invoice.vendorName})`;
-  const suggestedPromptKa = `გადარიცხე ${invoice.amount} ${invoice.currency} ანგარიშიდან ${debit} ანგარიშზე ${credit} ინვოისისთვის #${invoice.invoiceNumber} (${invoice.vendorName})`;
+  const suggestedPromptEn = `Transfer ${invoice.amount} ${invoice.currency} from ${debit} to ${credit} for ${invoiceRef(invoice)}`;
+  const suggestedPromptKa = `გადარიცხე ${invoice.amount} ${invoice.currency} ანგარიშიდან ${debit} ანგარიშზე ${credit} ${invoiceRefKa(invoice)}`;
   return { suggestedPromptEn, suggestedPromptKa };
 }
 
@@ -375,7 +402,7 @@ function computeInvoiceRiskHint(invoice, suggestedPromptEn) {
       args: {
         toAddress: invoice.solanaAddress || '',
         amountSol: invoice.amount,
-        memo: `Invoice #${invoice.invoiceNumber} - ${invoice.vendorName}`,
+        memo: invoiceRef(invoice),
       },
       userPrompt: suggestedPromptEn,
       toolMeta: { requiresApproval: true },
@@ -387,13 +414,13 @@ function computeInvoiceRiskHint(invoice, suggestedPromptEn) {
     args: {
       singleTransferOrders: [
         {
-          transferExternalId: `inv-preview-${invoice.invoiceNumber}`,
+          transferExternalId: `inv-preview-${invoice.invoiceNumber || 'unknown'}`,
           transferType: 'TransferWithinBank',
           debitAccount: invoice.debitAccount || DEMO_ACCOUNTS.PRIMARY,
           creditAccount: invoice.recipientIban || '',
           amount: invoice.amount,
           currency: invoice.currency,
-          description: `Invoice #${invoice.invoiceNumber} (${invoice.vendorName})`,
+          description: invoiceRef(invoice),
         },
       ],
     },
@@ -477,9 +504,29 @@ export async function parseInvoiceDocument({
     );
   }
 
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(cleanedBase64)) {
+    throw createHttpError('base64Data is not valid base64.', 400);
+  }
+
+  const decoded = Buffer.from(cleanedBase64, 'base64');
+  if (decoded.length === 0) {
+    throw createHttpError('Invoice file is empty.', 400);
+  }
+
+  if (normalizedMime === 'application/pdf' && decoded.subarray(0, 5).toString('latin1') !== '%PDF-') {
+    throw createHttpError('File is not a valid PDF document.', 400);
+  }
+
+  const isImage = normalizedMime !== 'application/pdf';
+  if (isImage && !hasImageSignature(decoded, normalizedMime)) {
+    throw createHttpError('File is not a valid PNG, JPEG or WebP image.', 400);
+  }
+
   let mode = 'fallback';
   let invoice;
 
+  // The deterministic fallback reads PDF text only; image bytes can't be read without OCR,
+  // so an unread image yields an empty (non-payable) invoice.
   if (isUsableGeminiKey(apiKey) && typeof fetchImpl === 'function') {
     try {
       invoice = await callGeminiInvoiceExtraction({
@@ -494,20 +541,24 @@ export async function parseInvoiceDocument({
       console.warn(
         `[FinPilot] Gemini invoice extraction failed (${err?.message || err}); falling back to deterministic parser.`,
       );
-      invoice = parseInvoiceFallback({ base64Data: cleanedBase64, fileName });
+      invoice = parseInvoiceFallback({ base64Data: isImage ? '' : cleanedBase64 });
       mode = 'fallback';
     }
   } else {
-    invoice = parseInvoiceFallback({ base64Data: cleanedBase64, fileName });
+    invoice = parseInvoiceFallback({ base64Data: isImage ? '' : cleanedBase64 });
     mode = 'fallback';
   }
 
   const { suggestedPromptEn, suggestedPromptKa } = buildSuggestedPrompts(invoice);
   const riskHint = computeInvoiceRiskHint(invoice, suggestedPromptEn);
 
+  const missingFields = findMissingInvoiceFields(invoice);
+
   return {
     ok: true,
     mode,
+    payable: missingFields.length === 0,
+    missingFields,
     invoice,
     suggestedPromptEn,
     suggestedPromptKa,

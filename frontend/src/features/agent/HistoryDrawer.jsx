@@ -56,14 +56,55 @@ export default function HistoryDrawer({
     knownIdsRef.current = currentIds;
   }, [runs]);
 
+  const backdropRef = useRef(null);
+  const drawerRef = useRef(null);
+  const closeBtnRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!open) return undefined;
+    const previouslyFocused = document.activeElement;
+    closeBtnRef.current?.focus();
+
+    // Make the rest of the page inert while the modal drawer is open.
+    const siblings = Array.from(backdropRef.current?.parentElement?.children || []).filter(
+      (el) => el !== backdropRef.current && !el.hasAttribute('inert'),
+    );
+    siblings.forEach((el) => el.setAttribute('inert', ''));
+
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== 'Tab' || !drawerRef.current) return;
+      const focusable = Array.from(
+        drawerRef.current.querySelectorAll(
+          'button:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const inside = drawerRef.current.contains(document.activeElement);
+      if (e.shiftKey && (document.activeElement === first || !inside)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !inside)) {
+        e.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      siblings.forEach((el) => el.removeAttribute('inert'));
+      if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
+        previouslyFocused.focus();
+      }
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -127,8 +168,9 @@ export default function HistoryDrawer({
   };
 
   return (
-    <div className="drawer-backdrop" onClick={onClose} role="presentation">
+    <div className="drawer-backdrop" onClick={onClose} role="presentation" ref={backdropRef}>
       <aside
+        ref={drawerRef}
         className="history-drawer"
         role="dialog"
         aria-modal="true"
@@ -141,6 +183,7 @@ export default function HistoryDrawer({
             <span className="badge badge-cyan">{runs.length}</span>
           </div>
           <button
+            ref={closeBtnRef}
             type="button"
             className="drawer-close"
             onClick={onClose}

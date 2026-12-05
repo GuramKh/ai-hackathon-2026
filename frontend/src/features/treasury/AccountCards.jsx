@@ -6,7 +6,9 @@ const CURRENCY_ORDER = ['GEL', 'USD', 'EUR'];
 
 export default function AccountCards({
   overview,
+  overviewError = '',
   solana,
+  solanaError = '',
   lang,
   t,
   onRefresh,
@@ -19,8 +21,28 @@ export default function AccountCards({
       <section className="panel">
         <div className="panel-header">
           <h2>{t.liquidityTitle}</h2>
+          {overviewError && (
+            <button className="btn btn-ghost" type="button" onClick={onRefresh} disabled={loading}>
+              {t.retryLabel}
+            </button>
+          )}
         </div>
-        <p className="muted">{t.loadingBalances}</p>
+        {overviewError && !loading ? (
+          <p className="invoice-error" role="alert">
+            {t.balancesUnavailable}
+          </p>
+        ) : (
+          <p className="muted">{t.loadingBalances}</p>
+        )}
+        <SolanaTreasuryCard
+          solana={solana}
+          error={solanaError}
+          onRetry={onRefresh}
+          retryBusy={loading}
+          t={t}
+          onAirdrop={onAirdrop}
+          airdropBusy={airdropBusy}
+        />
       </section>
     );
   }
@@ -151,6 +173,9 @@ export default function AccountCards({
 
       <SolanaTreasuryCard
         solana={solana}
+        error={solanaError}
+        onRetry={onRefresh}
+        retryBusy={loading}
         t={t}
         onAirdrop={onAirdrop}
         airdropBusy={airdropBusy}

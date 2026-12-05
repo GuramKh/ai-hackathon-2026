@@ -9,6 +9,11 @@
 import crypto from 'node:crypto';
 import { createLlmProvider, isGeorgianText } from './llm-provider.mjs';
 import { evaluateToolRisk } from './risk-policy.mjs';
+import {
+  PaidInvoiceLedger,
+  extractInvoiceNumber,
+  listPaymentDestinations,
+} from './paid-invoice-ledger.mjs';
 import { createTbcTools } from './tools.mjs';
 import { createTbcBisService } from '../integrations/tbc/bis.mjs';
 import { createTbcFxService } from '../integrations/tbc/fx.mjs';
@@ -27,10 +32,12 @@ export const DEFAULT_MAX_STEPS = 8;
 const SYSTEM_PROMPT = [
   'You are FinPilot, an autonomous AI CFO & Treasury Agent for Georgian SMEs integrated with TBC Bank BIS, TBC Exchange Rates APIs, and Solana Devnet Treasury Settlement.',
   'Always inspect balances or statuses before initiating payments.',
-  'Use get_commercial_exchange_rates, get_official_exchange_rates, and convert_currency when comparing TBC commercial buy/sell spreads against NBG official rates, converting currencies, or computing consolidated GEL net worth.',
+  'Use get_commercial_exchange_rates, get_official_exchange_rates, and convert_currency when comparing TBC commercial buy/sell spreads against NBG official rates or converting currencies.',
+  'For any consolidated GEL net worth or available liquidity total, call get_consolidated_gel_position and report its cashNetWorthGel, availableLiquidityGel and breakdown figures exactly; never add up or convert balances yourself.',
   'Use get_solana_treasury_balance, verify_solana_transaction, and execute_solana_devnet_payout for cross-border contractor settlements on Solana Devnet (never mainnet).',
   'Verified sandbox/demo directory (use when the user does not specify custom IDs): Primary TBC operating IBAN is GE48TB7873440574631292 (GEL, USD, EUR); default test Solana Devnet contractor address is 4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU.',
   'Never fabricate account numbers, balances, exchange rates, transfer IDs, or Solana signatures; rely strictly on tool results.',
+  'Net worth means owned cash only: compute it from currentBalance, never from availableBalance. availableBalance includes overdraft limits (borrowed credit) and must be labelled "Available Liquidity", never "Net Worth"; whenever an overdraft or blocked amount exists, report cash net worth and available liquidity as separate figures.',
   'Respond in the same language as the user (Georgian or English) with concise, actionable financial summaries.',
 ].join(' ');
 
@@ -198,6 +205,24 @@ function buildApprovalSummary(toolName, args, { solanaClient } = {}) {
   return { action: toolName };
 }
 
+function formatDuplicateInvoiceMessage(prior, ka) {
+  const ref = prior.reference ? ` (${ka ? 'ცნობა' : 'reference'}: ${prior.reference})` : '';
+  if (prior.inProgress) {
+    return ka
+      ? `ინვოისი #${prior.invoiceNumber} ამ მიმღებზე ახლა იხდება. მეორე გადახდა დაიბლოკა.`
+      : `Invoice #${prior.invoiceNumber} to this recipient is already being paid. The second payment was blocked.`;
+  }
+  return ka
+    ? `ინვოისი #${prior.invoiceNumber} ამ მიმღებზე უკვე გადახდილია ${prior.paidAt}-ზე${ref}. განმეორებითი გადახდა დაიბლოკა.`
+    : `Invoice #${prior.invoiceNumber} to this recipient was already paid at ${prior.paidAt}${ref}. The duplicate payment was blocked.`;
+}
+
+function paymentReference(toolName, executionResult) {
+  if (toolName === 'execute_solana_devnet_payout') return executionResult?.signature || null;
+  if (toolName === 'import_batch_transfer') return executionResult?.data?.batchTransferId ?? null;
+  return null;
+}
+
 export class FinPilotAgent {
   #bisService;
   #solanaClient;
@@ -206,6 +231,7 @@ export class FinPilotAgent {
   #maxSteps;
   #runs = new Map();
   #approvals = new Map();
+  #paidInvoices = new PaidInvoiceLedger();
 
   constructor({
     bisService = createTbcBisService(),
@@ -251,6 +277,60 @@ export class FinPilotAgent {
   getApproval(approvalId) {
     const approval = this.#approvals.get(approvalId);
     return approval ? structuredClone(approval) : null;
+  }
+
+  /** Earlier FinPilot payment of this invoice to this destination, or null. */
+  findPaidInvoice({ invoiceNumber, destination } = {}) {
+    return this.#paidInvoices.find(invoiceNumber, destination);
+  }
+
+  #findDuplicateInvoicePayment(toolName, args, prompt) {
+    const invoiceNumber = extractInvoiceNumber(prompt);
+    if (!invoiceNumber) return null;
+    for (const d of listPaymentDestinations(toolName, args)) {
+      const prior = this.#paidInvoices.find(invoiceNumber, d.destination);
+      if (prior) return prior;
+    }
+    return null;
+  }
+
+  #reserveInvoicePayment(toolName, args, prompt) {
+    const invoiceNumber = extractInvoiceNumber(prompt);
+    if (!invoiceNumber) return [];
+    return this.#paidInvoices.reserve(invoiceNumber, listPaymentDestinations(toolName, args));
+  }
+
+  #recordInvoicePayment(toolName, args, prompt, executionResult, runId) {
+    const invoiceNumber = extractInvoiceNumber(prompt);
+    if (!invoiceNumber) return;
+    const destinations = listPaymentDestinations(toolName, args);
+
+    if (toolName === 'import_single_transfers') {
+      const data = executionResult?.data || {};
+      const succeeded = Array.isArray(data.succeeded) ? data.succeeded : [];
+      const failed = Array.isArray(data.failed) ? data.failed : [];
+      if (succeeded.length === 0) return;
+      for (const d of destinations) {
+        const match = succeeded.find(
+          (s) => s?.transferExternalId && s.transferExternalId === d.transferExternalId,
+        );
+        if (!match && failed.length > 0) continue;
+        this.#paidInvoices.record(invoiceNumber, {
+          ...d,
+          reference: match?.transferId ?? (destinations.length === 1 ? succeeded[0]?.transferId ?? null : null),
+          runId,
+        });
+      }
+      return;
+    }
+
+    for (const d of destinations) {
+      this.#paidInvoices.record(invoiceNumber, {
+        ...d,
+        reference: paymentReference(toolName, executionResult),
+        runId,
+      });
+    }
   }
 
   async run({ prompt, lang, onEvent } = {}) {
@@ -427,6 +507,46 @@ export class FinPilotAgent {
                 return this.#serializeRun(runState);
               }
 
+              // DUPLICATE-PAYMENT GUARDRAIL: never pay the same invoice to the same destination twice
+              const priorPayment = this.#findDuplicateInvoicePayment(
+                call.name,
+                validatedArgs,
+                runState.prompt,
+              );
+              if (priorPayment) {
+                const ka = effectiveLang === 'ka';
+                const message = formatDuplicateInvoiceMessage(priorPayment, ka);
+                const errPayload = {
+                  error: message,
+                  code: 'DUPLICATE_INVOICE_PAYMENT',
+                  errors: [message],
+                  priorPayment,
+                };
+                emit('tool_result', {
+                  step,
+                  toolCallId: call.id,
+                  toolName: call.name,
+                  ok: false,
+                  risk: initialRisk,
+                  error: errPayload,
+                });
+                const duplicateAlert = {
+                  id: `risk-duplicate-invoice-${Date.now()}`,
+                  severity: 'high',
+                  code: 'DUPLICATE_INVOICE_PAYMENT',
+                  title: ka ? 'ინვოისი უკვე გადახდილია' : 'Invoice already paid',
+                  message,
+                };
+                runState.riskAlerts.push(duplicateAlert);
+                emit('risk_alert', { alert: duplicateAlert });
+                emit('error', { message, code: errPayload.code, errors: errPayload.errors });
+                runState.status = 'failed';
+                runState.reply = message;
+                emit('assistant_message', { content: message });
+                emit('run_completed', { status: 'failed' });
+                return this.#serializeRun(runState);
+              }
+
               const risk = evaluateToolRisk({
                 toolName: call.name,
                 args: validatedArgs,
@@ -448,10 +568,22 @@ export class FinPilotAgent {
                   summary,
                 });
 
+                const reservedKeys = this.#reserveInvoicePayment(
+                  call.name,
+                  validatedArgs,
+                  runState.prompt,
+                );
                 try {
                   const executionResult = await this.#toolsRegistry.executeTool(
                     call.name,
                     validatedArgs,
+                  );
+                  this.#recordInvoicePayment(
+                    call.name,
+                    validatedArgs,
+                    runState.prompt,
+                    executionResult,
+                    runId,
                   );
                   emit('tool_result', {
                     step,
@@ -487,6 +619,8 @@ export class FinPilotAgent {
                     toolName: call.name,
                     content: { error: errPayload },
                   });
+                } finally {
+                  this.#paidInvoices.release(reservedKeys);
                 }
                 continue;
               }
@@ -668,7 +802,31 @@ export class FinPilotAgent {
       };
     }
 
-    // Approved: execute the validated transfer tool
+    // Approved: execute the validated transfer tool, unless the invoice was paid in the meantime
+    const priorPayment = this.#findDuplicateInvoicePayment(
+      approval.toolName,
+      approval.args,
+      runState?.prompt,
+    );
+    if (priorPayment) {
+      const message = formatDuplicateInvoiceMessage(priorPayment, ka);
+      approval.status = 'failed';
+      approval.executionResult = { error: message, status: 409, code: 'DUPLICATE_INVOICE_PAYMENT' };
+      appendEvent('approval_resolved', { approvalId, decision: 'approve', reason: approval.reason });
+      appendEvent('error', { message, code: 'DUPLICATE_INVOICE_PAYMENT' });
+      if (runState) {
+        runState.pendingApproval = null;
+        runState.status = 'failed';
+        runState.reply = message;
+        appendEvent('assistant_message', { content: message });
+        appendEvent('run_completed', { status: 'failed' });
+      }
+      const err = new Error(message);
+      err.status = 409;
+      err.code = 'DUPLICATE_INVOICE_PAYMENT';
+      throw err;
+    }
+
     approval.status = 'approved';
     appendEvent('approval_resolved', {
       approvalId,
@@ -676,9 +834,17 @@ export class FinPilotAgent {
       reason: approval.reason,
     });
 
+    const reservedKeys = this.#reserveInvoicePayment(approval.toolName, approval.args, runState?.prompt);
     try {
       const executionResult = await this.#toolsRegistry.executeTool(approval.toolName, approval.args);
       approval.executionResult = executionResult;
+      this.#recordInvoicePayment(
+        approval.toolName,
+        approval.args,
+        runState?.prompt,
+        executionResult,
+        approval.runId,
+      );
 
       appendEvent('tool_result', {
         toolCallId: approval.toolCallId,
@@ -718,6 +884,8 @@ export class FinPilotAgent {
       }
 
       throw err;
+    } finally {
+      this.#paidInvoices.release(reservedKeys);
     }
   }
 

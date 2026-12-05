@@ -629,7 +629,10 @@ code {
 }
 
 .md-h2,
-.md-h3 {
+.md-h3,
+.md-h4,
+.md-h5,
+.md-h6 {
   margin: 14px 0 8px;
   color: #e0f2fe;
   letter-spacing: -0.01em;
@@ -641,6 +644,42 @@ code {
 
 .md-h3 {
   font-size: 0.98rem;
+}
+
+.md-h4,
+.md-h5,
+.md-h6 {
+  font-size: 0.92rem;
+}
+
+.md-hr {
+  border: 0;
+  border-top: 1px solid rgba(148, 163, 184, 0.25);
+  margin: 12px 0;
+}
+
+.md-table-wrap {
+  overflow-x: auto;
+  margin: 8px 0 12px;
+}
+
+.md-table {
+  border-collapse: collapse;
+  font-size: 0.9em;
+  min-width: 100%;
+}
+
+.md-table th,
+.md-table td {
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  padding: 4px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.md-table th {
+  color: #e0f2fe;
+  background: rgba(0, 174, 239, 0.08);
 }
 
 .md-p {

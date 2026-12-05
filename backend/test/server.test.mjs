@@ -44,7 +44,7 @@ test('GET /api/health, /api/tools, and /api/accounts/overview return expected pa
   assert.equal(toolsRes.status, 200);
   const toolsBody = await toolsRes.json();
   assert.equal(toolsBody.mode, 'demo');
-  assert.equal(toolsBody.tools.length, 16);
+  assert.equal(toolsBody.tools.length, 17);
 
   const overviewRes = await fetch(`${baseUrl}/api/accounts/overview`);
   assert.equal(overviewRes.status, 200);

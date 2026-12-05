@@ -119,6 +119,17 @@ export class TbcBisService {
       periodTo,
     });
 
+    // TBC live API rejects empty PeriodFrom/PeriodTo, so default to the last 30 days.
+    const today = new Date();
+    const liveFrom =
+      params.periodFrom ||
+      new Date(
+        (params.periodTo ? Date.parse(params.periodTo) : today.getTime()) - 30 * 24 * 60 * 60 * 1000,
+      )
+        .toISOString()
+        .slice(0, 10);
+    const liveTo = params.periodTo || today.toISOString().slice(0, 10);
+
     const data = this.#client.isDemo()
       ? this.#demoStore.getAccountStatements(params)
       : await this.#client.request('/bab/v1/accounts/statements', {
@@ -127,8 +138,8 @@ export class TbcBisService {
           query: {
             AccountNumber: params.accountNumber,
             AccountCurrencyCode: params.accountCurrencyCode,
-            PeriodFrom: params.periodFrom,
-            PeriodTo: params.periodTo,
+            PeriodFrom: liveFrom,
+            PeriodTo: liveTo,
           },
         });
     return { mode: this.mode, data };

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { formatMoney, localizeTransferType } from '../../i18n/translations.js';
+import { formatMoney, localizeRiskReason, localizeTransferType } from '../../i18n/translations.js';
 
 function truncateHash(val, start = 8, end = 6) {
   if (!val || val.length <= start + end + 3) return val || '—';
@@ -123,7 +123,7 @@ export default function ApprovalCard({ approval, t, onDecision, busy }) {
           <span className="field-label">{t.riskReasonsLabel}</span>
           <ul className="approval-risk-reasons">
             {risk.reasons.map((r, i) => (
-              <li key={i}>{r}</li>
+              <li key={i}>{localizeRiskReason(r, t.langCode)}</li>
             ))}
           </ul>
         </div>

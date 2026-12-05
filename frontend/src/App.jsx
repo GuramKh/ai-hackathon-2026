@@ -16,7 +16,16 @@ import TraceTimeline from './features/agent/TraceTimeline.jsx';
 import { COPY } from './i18n/translations.js';
 
 const HISTORY_STORAGE_KEY = 'finpilot.runHistory.v1';
+const LANG_STORAGE_KEY = 'finpilot.lang';
 const MAX_HISTORY_RUNS = 25;
+
+function loadSavedLang() {
+  try {
+    return localStorage.getItem(LANG_STORAGE_KEY) === 'ka' ? 'ka' : 'en';
+  } catch {
+    return 'en';
+  }
+}
 
 function loadSavedHistory() {
   try {
@@ -29,12 +38,23 @@ function loadSavedHistory() {
 }
 
 export default function App() {
-  const [lang, setLang] = useState('en');
+  const [lang, setLang] = useState(loadSavedLang);
   const t = COPY[lang];
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, lang);
+    } catch {
+      // Ignore storage errors (private mode / quota)
+    }
+  }, [lang]);
 
   const [health, setHealth] = useState(null);
   const [overview, setOverview] = useState(null);
+  const [overviewError, setOverviewError] = useState('');
   const [solanaOverview, setSolanaOverview] = useState(null);
+  const [solanaError, setSolanaError] = useState('');
   const [airdropBusy, setAirdropBusy] = useState(false);
   const [backendError, setBackendError] = useState('');
   const [loadingOverview, setLoadingOverview] = useState(false);
@@ -68,24 +88,43 @@ export default function App() {
     });
   }, []);
 
+  // Read translations through a ref so switching language doesn't refetch the dashboard.
+  const tRef = useRef(t);
+  tRef.current = t;
+
   const loadDashboard = useCallback(async () => {
+    const t = tRef.current;
     setLoadingOverview(true);
     try {
-      const [h, ov, sol] = await Promise.all([
+      // Load each source independently so one failure doesn't hide the others.
+      const [h, ov, sol] = await Promise.allSettled([
         fetchHealth(),
         fetchAccountsOverview(),
-        fetchSolanaOverview().catch(() => null),
+        fetchSolanaOverview(),
       ]);
-      setHealth(h);
-      setOverview(ov);
-      if (sol) setSolanaOverview(sol);
-      setBackendError('');
-    } catch (err) {
-      setBackendError(err.message || t.offlineBanner);
+
+      setHealth(h.status === 'fulfilled' ? h.value : null);
+
+      if (ov.status === 'fulfilled') {
+        setOverview(ov.value);
+        setOverviewError('');
+      } else {
+        setOverviewError(ov.reason?.message || t.offlineBanner);
+      }
+
+      if (sol.status === 'fulfilled') {
+        setSolanaOverview(sol.value);
+        setSolanaError('');
+      } else {
+        setSolanaError(sol.reason?.message || t.solanaUnavailable);
+      }
+
+      const firstFailure = [h, ov].find((r) => r.status === 'rejected');
+      setBackendError(firstFailure ? firstFailure.reason?.message || t.offlineBanner : '');
     } finally {
       setLoadingOverview(false);
     }
-  }, [t.offlineBanner]);
+  }, []);
 
   const handleSolanaAirdrop = async () => {
     setAirdropBusy(true);
@@ -315,8 +354,8 @@ export default function App() {
     activeRunIdRef.current = null;
   };
 
-  const tbcMode = (health?.tbcMode || overview?.mode || 'demo').toUpperCase();
-  const llmProvider = (health?.llmProvider || 'demo').toUpperCase();
+  const tbcMode = (health?.tbcMode || overview?.mode || t.modeUnknown).toUpperCase();
+  const llmProvider = (health?.llmProvider || t.modeUnknown).toUpperCase();
 
   return (
     <div className="app-shell">
@@ -359,6 +398,7 @@ export default function App() {
             <button
               type="button"
               className={lang === 'ka' ? 'active' : ''}
+              aria-pressed={lang === 'ka'}
               onClick={() => setLang('ka')}
             >
               KA
@@ -366,6 +406,7 @@ export default function App() {
             <button
               type="button"
               className={lang === 'en' ? 'active' : ''}
+              aria-pressed={lang === 'en'}
               onClick={() => setLang('en')}
             >
               EN
@@ -390,7 +431,9 @@ export default function App() {
 
         <AccountCards
           overview={overview}
+          overviewError={overviewError}
           solana={solanaOverview}
+          solanaError={solanaError}
           lang={lang}
           t={t}
           onRefresh={loadDashboard}

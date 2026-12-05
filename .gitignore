@@ -9,6 +9,8 @@
 *.crt
 *.cer
 .solana-devnet-keypair.json
+bug-hunt/test-accounts.local.md
+bug-hunt/.mcp-output/
 
 # Node / Frontend
 node_modules/

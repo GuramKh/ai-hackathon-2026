@@ -180,6 +180,20 @@ export const COPY = {
     invoiceHitlHint: 'HITL Approval',
     invoicePayButton: 'Pay with FinPilot',
     invoiceClearButton: 'Clear',
+    invoiceEmptyError: 'The selected file is empty. Please upload a valid invoice.',
+    invoiceInvalidPdf: 'The selected file is not a valid PDF document.',
+    invoiceTooLarge: 'The file is too large. Maximum invoice size is 4.5 MB.',
+    invoiceIncomplete: 'Could not extract the required payment details from this document; payment is disabled. Missing:',
+    invoiceAlreadyPaidBadge: 'Already paid',
+    invoiceAlreadyPaid: 'This invoice was already paid to this recipient; payment is disabled to prevent a duplicate.',
+    invoiceAlreadyPaidAt: 'Paid at',
+    invoiceAlreadyPaidRef: 'Reference',
+    solanaUnavailable: 'Solana Devnet treasury data is currently unavailable.',
+    solanaStale: 'Could not refresh Solana data — the balance shown may be out of date.',
+    balancesUnavailable: 'Could not load TBC account balances.',
+    retryLabel: 'Retry',
+    modeUnknown: 'unknown',
+    langCode: 'en',
     transferTypeLabels: {
       TransferToOwnAccount: 'Transfer to Own Account',
       TransferWithinBank: 'Transfer Within TBC Bank',
@@ -384,6 +398,20 @@ export const COPY = {
     invoiceHitlHint: 'HITL დადასტურება',
     invoicePayButton: 'გადაიხადე FinPilot-ით',
     invoiceClearButton: 'გასუფთავება',
+    invoiceEmptyError: 'არჩეული ფაილი ცარიელია. ატვირთეთ სწორი ინვოისი.',
+    invoiceInvalidPdf: 'არჩეული ფაილი არ არის სწორი PDF დოკუმენტი.',
+    invoiceTooLarge: 'ფაილი ძალიან დიდია. ინვოისის მაქსიმალური ზომაა 4.5 MB.',
+    invoiceIncomplete: 'დოკუმენტიდან გადახდის აუცილებელი მონაცემები ვერ ამოვიღეთ; გადახდა გამორთულია. აკლია:',
+    invoiceAlreadyPaidBadge: 'უკვე გადახდილია',
+    invoiceAlreadyPaid: 'ეს ინვოისი ამ მიმღებზე უკვე გადახდილია; განმეორებითი გადახდის თავიდან ასაცილებლად გადახდა გამორთულია.',
+    invoiceAlreadyPaidAt: 'გადახდის დრო',
+    invoiceAlreadyPaidRef: 'ცნობა',
+    solanaUnavailable: 'Solana Devnet ხაზინის მონაცემები ამჟამად მიუწვდომელია.',
+    solanaStale: 'Solana მონაცემები ვერ განახლდა — ნაჩვენები ბალანსი შეიძლება მოძველებული იყოს.',
+    balancesUnavailable: 'TBC ანგარიშების ბალანსები ვერ ჩაიტვირთა.',
+    retryLabel: 'ხელახლა ცდა',
+    modeUnknown: 'უცნობი',
+    langCode: 'ka',
     transferTypeLabels: {
       TransferToOwnAccount: 'საკუთარ ანგარიშზე გადარიცხვა',
       TransferWithinBank: 'შიდა საბანკო გადარიცხვა (TBC)',
@@ -453,6 +481,41 @@ export function localizeRiskAlert(alert, lang) {
   }
 
   return { title: alert.title || '', message: alert.message || '' };
+}
+
+const RISK_REASON_KA = [
+  [/^Read-only treasury inspection$/, () => 'მხოლოდ წაკითხვის ოპერაცია'],
+  [/^Batch multi-order payout always requires CFO approval$/, () => 'ბეჩ გადარიცხვა ყოველთვის საჭიროებს CFO-ს დადასტურებას'],
+  [/^No transfer orders supplied/, () => 'გადარიცხვის დავალება არ არის მითითებული — უსაფრთხოების ესკალაცია'],
+  [/^Multiple orders \((\d+)\)/, (m) => `რამდენიმე დავალება (${m[1]}) ერთ მოთხოვნაში საჭიროებს CFO-ს დადასტურებას`],
+  [/^Invalid or non-positive transfer amount$/, () => 'არასწორი ან არადადებითი თანხა'],
+  [/^Amount \(([^)]+)\) exceeds 5,000 GEL/, (m) => `თანხა (${m[1]}) აღემატება 5,000 GEL მაღალი რისკის ზღვარს`],
+  [/^Amount \(([^)]+)\) exceeds 500 GEL/, (m) => `თანხა (${m[1]}) აღემატება 500 GEL ავტო-დამტკიცების ზღვარს`],
+  [/^Non-GEL currency \(([^)]+)\)/, (m) => `არა-GEL ვალუტა (${m[1]}) საჭიროებს CFO-ს დადასტურებას`],
+  [/^Transfer type \(([^)]+)\) requires human approval$/, (m) => `გადარიცხვის ტიპი (${m[1]}) საჭიროებს ადამიანის დადასტურებას`],
+  [/^Unverified recipient IBAN/, () => 'გადაუმოწმებელი მიმღების IBAN — საჭიროებს ადამიანის დადასტურებას'],
+  [/^Missing or blank transfer description/, () => 'დანიშნულება არ არის მითითებული — საჭიროებს ადამიანის დადასტურებას'],
+  [/^Requested amount does not match user prompt/, () => 'მოთხოვნილი თანხა არ ემთხვევა მომხმარებლის ბრძანებას — შესაძლო AI ჰალუცინაცია'],
+  [/^Micro-transfer <= 500 GEL/, () => 'მიკრო-გადარიცხვა ≤ 500 GEL გადამოწმებულ მომწოდებელზე; ყველა შემოწმება წარმატებულია'],
+  [/^Invalid or non-positive SOL payout amount$/, () => 'არასწორი ან არადადებითი SOL თანხა'],
+  [/^Payout \(([^)]+)\) exceeds 0\.05 SOL/, (m) => `გადახდა (${m[1]}) აღემატება 0.05 SOL მაღალი რისკის ზღვარს`],
+  [/^Payout \(([^)]+)\) exceeds 0\.005 SOL/, (m) => `გადახდა (${m[1]}) აღემატება 0.005 SOL ავტო-დამტკიცების ზღვარს`],
+  [/^Unverified Solana recipient/, () => 'გადაუმოწმებელი Solana მიმღები — საჭიროებს ადამიანის დადასტურებას'],
+  [/^Missing or blank settlement memo/, () => 'დანიშნულება (memo) არ არის მითითებული — საჭიროებს ადამიანის დადასტურებას'],
+  [/^Requested SOL amount does not match user prompt/, () => 'მოთხოვნილი SOL თანხა არ ემთხვევა ბრძანებას — შესაძლო AI ჰალუცინაცია'],
+  [/^Micro-payout <= 0\.005 SOL/, () => 'მიკრო-გადახდა ≤ 0.005 SOL გადამოწმებულ კონტრაქტორზე; ყველა შემოწმება წარმატებულია'],
+  [/^Unclassified mutating tool/, () => 'არაკლასიფიცირებული ოპერაცია — საჭიროებს ადამიანის დადასტურებას'],
+];
+
+/** Translates deterministic risk-policy reason strings (English from the backend). */
+export function localizeRiskReason(reason, lang) {
+  const text = String(reason || '');
+  if (lang !== 'ka') return text;
+  for (const [pattern, render] of RISK_REASON_KA) {
+    const m = text.match(pattern);
+    if (m) return render(m);
+  }
+  return text;
 }
 
 export function localizeTransferType(type, t) {

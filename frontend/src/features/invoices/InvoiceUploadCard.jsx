@@ -1,5 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { parseInvoice } from '../../api/client.js';
+import { localizeRiskReason } from '../../i18n/translations.js';
+
+// Backend caps the base64 payload at 6 MiB, i.e. 4.5 MiB of raw file bytes.
+const MAX_INVOICE_FILE_BYTES = 4.5 * 1024 * 1024;
+
+function localizeInvoiceError(message, t) {
+  const msg = String(message || '');
+  if (/empty/i.test(msg)) return t.invoiceEmptyError;
+  if (/not a valid PDF|not valid base64/i.test(msg)) return t.invoiceInvalidPdf;
+  if (/exceeds|413/i.test(msg)) return t.invoiceTooLarge;
+  if (/failed to fetch|networkerror|load failed/i.test(msg)) return t.offlineBanner;
+  return msg || t.invoiceReadError;
+}
 
 const EXTENSION_MIME_MAP = {
   '.pdf': 'application/pdf',
@@ -77,6 +90,17 @@ export default function InvoiceUploadCard({
       setError(t.invoiceUnsupportedError);
       return;
     }
+    if (file.size === 0) {
+      setParsedResult(null);
+      setError(t.invoiceEmptyError);
+      return;
+    }
+    if (file.size > MAX_INVOICE_FILE_BYTES) {
+      setParsedResult(null);
+      setError(t.invoiceTooLarge);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
 
     onNewInvoice?.();
     setExpanded(true);
@@ -95,7 +119,7 @@ export default function InvoiceUploadCard({
       setParsedResult(response);
     } catch (err) {
       setParsedResult(null);
-      setError(err?.message || t.invoiceReadError);
+      setError(localizeInvoiceError(err?.message, t));
     } finally {
       setParsing(false);
       if (fileInputRef.current) {
@@ -121,7 +145,7 @@ export default function InvoiceUploadCard({
   };
 
   const handlePayClick = () => {
-    if (!parsedResult || disabled) return;
+    if (!parsedResult || disabled || !isPayable) return;
     const targetPrompt =
       lang === 'ka' ? parsedResult.suggestedPromptKa : parsedResult.suggestedPromptEn;
     if (targetPrompt) {
@@ -131,6 +155,15 @@ export default function InvoiceUploadCard({
 
   const inv = parsedResult?.invoice;
   const risk = parsedResult?.riskHint;
+  const alreadyPaid = parsedResult?.alreadyPaid || null;
+  const missingFields = Array.isArray(parsedResult?.missingFields) ? parsedResult.missingFields : [];
+  const hasDestination = inv?.rail === 'solana' ? Boolean(inv?.solanaAddress) : Boolean(inv?.recipientIban);
+  const isPayable =
+    Boolean(inv) &&
+    parsedResult?.payable !== false &&
+    typeof inv.amount === 'number' &&
+    inv.amount > 0 &&
+    hasDestination;
   const riskLevel = risk?.level || 'medium';
   const riskBadgeClass =
     riskLevel === 'low' ? 'risk-low' : riskLevel === 'high' ? 'risk-high' : 'risk-medium';
@@ -210,21 +243,27 @@ export default function InvoiceUploadCard({
                       ? t.invoiceModeGemini
                       : t.invoiceModeFallback}
                   </span>
-                  <span className={`risk-pill ${riskBadgeClass}`}>
-                    {t.riskLevelLabels?.[riskLevel] || riskLevel.toUpperCase()} ·{' '}
-                    {risk?.autoApprove ? t.invoiceAutoApproveHint : t.invoiceHitlHint}
-                  </span>
+                  {alreadyPaid ? (
+                    <span className="risk-pill risk-high">{t.invoiceAlreadyPaidBadge}</span>
+                  ) : (
+                    <span className={`risk-pill ${riskBadgeClass}`}>
+                      {t.riskLevelLabels?.[riskLevel] || riskLevel.toUpperCase()} ·{' '}
+                      {risk?.autoApprove ? t.invoiceAutoApproveHint : t.invoiceHitlHint}
+                    </span>
+                  )}
                 </div>
               </div>
 
               <div className="invoice-grid">
                 <div className="invoice-field">
                   <span className="invoice-field-label">{t.invoiceVendorLabel}</span>
-                  <span className="invoice-field-value">{inv.vendorName}</span>
+                  <span className="invoice-field-value">{inv.vendorName || '—'}</span>
                 </div>
                 <div className="invoice-field">
                   <span className="invoice-field-label">{t.invoiceNumberLabel}</span>
-                  <span className="invoice-field-value">#{inv.invoiceNumber}</span>
+                  <span className="invoice-field-value">
+                    {inv.invoiceNumber ? `#${inv.invoiceNumber}` : '—'}
+                  </span>
                 </div>
                 <div className="invoice-field">
                   <span className="invoice-field-label">{t.invoiceAmountLabel}</span>
@@ -244,13 +283,36 @@ export default function InvoiceUploadCard({
                 </div>
                 <div className="invoice-field invoice-field-wide">
                   <span className="invoice-field-label">{t.invoiceDescriptionLabel}</span>
-                  <span className="invoice-field-value">{inv.description}</span>
+                  <span className="invoice-field-value">{inv.description || '—'}</span>
                 </div>
               </div>
 
-              {Array.isArray(risk?.reasons) && risk.reasons.length > 0 && (
+              {alreadyPaid && (
+                <div className="invoice-error" role="alert">
+                  {t.invoiceAlreadyPaid}
+                  {alreadyPaid.paidAt && ` ${t.invoiceAlreadyPaidAt}: ${new Date(alreadyPaid.paidAt).toLocaleString(lang === 'ka' ? 'ka-GE' : 'en-GB')}.`}
+                  {alreadyPaid.reference != null && ` ${t.invoiceAlreadyPaidRef}: ${alreadyPaid.reference}.`}
+                </div>
+              )}
+
+              {!isPayable && !alreadyPaid && (
+                <div className="invoice-error" role="alert">
+                  {t.invoiceIncomplete}{' '}
+                  {(missingFields.length > 0
+                    ? missingFields
+                    : [
+                        ...(!(inv.amount > 0) ? ['amount'] : []),
+                        ...(!hasDestination ? ['destination'] : []),
+                      ]
+                  )
+                    .map((f) => (f === 'amount' ? t.invoiceAmountLabel : t.invoiceDestinationLabel))
+                    .join(', ')}
+                </div>
+              )}
+
+              {isPayable && Array.isArray(risk?.reasons) && risk.reasons.length > 0 && (
                 <p className="invoice-risk-note">
-                  <strong>{t.invoiceRiskPreFlight}:</strong> {risk.reasons[0]}
+                  <strong>{t.invoiceRiskPreFlight}:</strong> {localizeRiskReason(risk.reasons[0], lang)}
                 </p>
               )}
 
@@ -267,7 +329,7 @@ export default function InvoiceUploadCard({
                   type="button"
                   className="btn btn-primary"
                   onClick={handlePayClick}
-                  disabled={disabled || parsing}
+                  disabled={disabled || parsing || !isPayable}
                 >
                   {t.invoicePayButton}
                 </button>

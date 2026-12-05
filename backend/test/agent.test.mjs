@@ -328,3 +328,93 @@ test('createLlmProvider falls back cleanly to demo agent when external LLM throw
   assert.equal(turn.type, 'tool_calls');
   assert.ok(Array.isArray(turn.toolCalls) && turn.toolCalls.length > 0);
 });
+
+function makeTransferAgent({ creditAccount, amount }) {
+  let ext = 0;
+  return makeDemoAgent({
+    llmProvider: {
+      provider: 'mock',
+      async nextTurn({ messages }) {
+        if (messages[messages.length - 1].role === 'tool') {
+          return { type: 'final', content: 'Done.' };
+        }
+        ext += 1;
+        return {
+          type: 'tool_calls',
+          toolCalls: [
+            {
+              id: `tc-${ext}`,
+              name: 'import_single_transfers',
+              args: {
+                singleTransferOrders: [
+                  {
+                    transferExternalId: `ext-dup-${ext}`,
+                    transferType: 'TransferWithinBank',
+                    debitAccount: 'GE48TB7873440574631292',
+                    creditAccount,
+                    amount,
+                    currency: 'GEL',
+                    description: 'Invoice payment',
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      },
+    },
+  });
+}
+
+test('FinPilotAgent blocks a second auto-approved payment of the same invoice', async () => {
+  const agent = makeTransferAgent({ creditAccount: 'GE29TB7777777777777777', amount: 280 });
+  const prompt =
+    'Transfer 280 GEL from GE48TB7873440574631292 to GE29TB7777777777777777 for Invoice #INV-2026-101 (Acme)';
+
+  const first = await agent.run({ prompt });
+  assert.equal(first.status, 'completed');
+  assert.ok(agent.findPaidInvoice({ invoiceNumber: 'inv-2026-101', destination: 'GE29TB7777777777777777' }));
+
+  const second = await agent.run({ prompt });
+  assert.equal(second.status, 'failed');
+  assert.ok(second.trace.some((e) => e.type === 'error' && e.code === 'DUPLICATE_INVOICE_PAYMENT'));
+  assert.ok(!second.trace.some((e) => e.type === 'risk_auto_approved'));
+
+  // Ordinary transfers without an invoice number are not deduplicated
+  const plain = 'Transfer 280 GEL from GE48TB7873440574631292 to GE29TB7777777777777777';
+  assert.equal((await agent.run({ prompt: plain })).status, 'completed');
+  assert.equal((await agent.run({ prompt: plain })).status, 'completed');
+});
+
+test('FinPilotAgent refuses to approve a second pending approval for an invoice that was paid meanwhile', async () => {
+  const agent = makeTransferAgent({ creditAccount: 'GE29TB9999999999999999', amount: 1450 });
+  const prompt =
+    'Transfer 1450 GEL from GE48TB7873440574631292 to GE29TB9999999999999999 for Invoice #INV-2026-102 (Vendor)';
+
+  const a = await agent.run({ prompt });
+  const b = await agent.run({ prompt });
+  assert.equal(a.status, 'awaiting_approval');
+  assert.equal(b.status, 'awaiting_approval');
+
+  const approvedA = await agent.resolveApproval(a.pendingApproval.approvalId, { decision: 'approve' });
+  assert.equal(approvedA.run.status, 'completed');
+
+  await assert.rejects(
+    () => agent.resolveApproval(b.pendingApproval.approvalId, { decision: 'approve' }),
+    (err) => err.status === 409 && err.code === 'DUPLICATE_INVOICE_PAYMENT',
+  );
+  assert.equal(agent.getApproval(b.pendingApproval.approvalId).status, 'failed');
+});
+
+test('get_consolidated_gel_position returns exact cash net worth and available liquidity', async () => {
+  const agent = makeDemoAgent();
+  const result = await agent.toolsRegistry.executeTool('get_consolidated_gel_position', {});
+  const { balances, breakdown } = result;
+  const sum = (field, rates) =>
+    Math.round(
+      Object.entries(balances).reduce((acc, [ccy, b]) => acc + b[field] * rates[ccy].rate, 0) * 100,
+    ) / 100;
+  assert.equal(result.cashNetWorthGel.nbgOfficial, sum('currentBalance', breakdown.nbgOfficial));
+  assert.equal(result.availableLiquidityGel.nbgOfficial, sum('availableBalance', breakdown.nbgOfficial));
+  assert.equal(result.availableLiquidityGel.tbcCommercialBuy, sum('availableBalance', breakdown.tbcCommercialBuy));
+});

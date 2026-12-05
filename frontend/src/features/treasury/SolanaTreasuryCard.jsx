@@ -5,11 +5,30 @@ function truncateAddress(addr) {
   return `${addr.slice(0, 6)}…${addr.slice(-6)}`;
 }
 
-export default function SolanaTreasuryCard({ solana, t }) {
+export default function SolanaTreasuryCard({ solana, error = '', onRetry, retryBusy = false, t }) {
   const [copied, setCopied] = useState(false);
   const [faucetHintVisible, setFaucetHintVisible] = useState(false);
 
-  if (!solana) return null;
+  if (!solana) {
+    if (!error) return null;
+    return (
+      <div className="solana-strip" aria-label={t.solanaTreasuryTitle}>
+        <div className="solana-strip-header">
+          <div className="solana-title-group">
+            <span className="solana-strip-title">{t.solanaTreasuryTitle}</span>
+          </div>
+        </div>
+        <div className="invoice-error" role="alert">
+          {t.solanaUnavailable}{' '}
+          {onRetry && (
+            <button type="button" className="btn btn-ghost" onClick={onRetry} disabled={retryBusy}>
+              {t.retryLabel}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   const isLiveDevnet = solana.solanaMode === 'devnet';
   const modeLabel = isLiveDevnet ? 'DEVNET' : 'DEVNET (DEMO)';
@@ -95,6 +114,17 @@ export default function SolanaTreasuryCard({ solana, t }) {
           <span className="fx-metric-sub">{t.solanaDevnetOnlyNote}</span>
         </div>
       </div>
+
+      {error && (
+        <div className="invoice-error" role="alert">
+          {t.solanaStale}{' '}
+          {onRetry && (
+            <button type="button" className="btn btn-ghost" onClick={onRetry} disabled={retryBusy}>
+              {t.retryLabel}
+            </button>
+          )}
+        </div>
+      )}
 
       {recentTxs.length > 0 && (
         <div className="solana-recent-txs">

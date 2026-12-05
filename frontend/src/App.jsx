@@ -273,6 +273,22 @@ export default function App() {
           ? { ...prev, status: 'failed', executionError: err.message }
           : prev,
       );
+      const currentId = activeRunIdRef.current;
+      if (currentId) {
+        setRunHistory((prev) =>
+          prev.map((item) =>
+            item.id === currentId
+              ? {
+                  ...item,
+                  status: 'error',
+                  activeApproval: item.activeApproval
+                    ? { ...item.activeApproval, status: 'failed', executionError: err.message }
+                    : item.activeApproval,
+                }
+              : item,
+          ),
+        );
+      }
     } finally {
       setApprovalBusy(false);
     }

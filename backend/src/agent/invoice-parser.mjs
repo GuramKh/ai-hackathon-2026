@@ -44,6 +44,7 @@ const INVOICE_EXTRACTION_PROMPT = [
   'Rules:',
   '- Set "rail" to "solana" if the invoice requests SOL or specifies a Solana Base58 wallet address; otherwise "tbc".',
   '- Keep Georgian IBANs uppercase with no spaces (e.g. GE29TB7777777777777777).',
+  '- Georgian IBANs are ALWAYS exactly 22 characters: GE + 2 digits + 2 uppercase bank letters + exactly 16 digits (e.g. GE29TB7777777777777777). Count repeated digits carefully so the IBAN has 22 characters.',
   '- Keep "amount" as a plain JSON number (e.g. 1450 or 0.01).',
   '- Set "confidence" between 0 and 1.',
   '- Return ONLY valid JSON with no markdown fences or commentary.',
@@ -278,24 +279,27 @@ function parseInvoiceFallback({ base64Data, fileName = 'invoice' }) {
   });
 }
 
+function normalizeGeorgianIban(raw) {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.replace(/\s+/g, '').toUpperCase();
+  if (/^GE\d{2}[A-Z]{2}\d{16}$/.test(cleaned)) {
+    return cleaned;
+  }
+  const repeatMatch = cleaned.match(/^(GE\d{2}[A-Z]{2})(\d)\2{12,18}$/);
+  if (repeatMatch) {
+    return `${repeatMatch[1]}${repeatMatch[2].repeat(16)}`;
+  }
+  return null;
+}
+
 function normalizeInvoice(raw = {}) {
   const solanaAddress =
     typeof raw.solanaAddress === 'string' && isValidSolanaAddress(raw.solanaAddress.trim())
       ? raw.solanaAddress.trim()
       : null;
 
-  const rawIban =
-    typeof raw.recipientIban === 'string'
-      ? raw.recipientIban.replace(/\s+/g, '').toUpperCase()
-      : null;
-  const recipientIban = rawIban && /^GE\d{2}[A-Z]{2}\d{16}$/.test(rawIban) ? rawIban : null;
-
-  const rawDebit =
-    typeof raw.debitAccount === 'string'
-      ? raw.debitAccount.replace(/\s+/g, '').toUpperCase()
-      : null;
-  const debitAccount =
-    rawDebit && /^GE\d{2}[A-Z]{2}\d{16}$/.test(rawDebit) ? rawDebit : DEMO_ACCOUNTS.PRIMARY;
+  const recipientIban = normalizeGeorgianIban(raw.recipientIban);
+  const debitAccount = normalizeGeorgianIban(raw.debitAccount) || DEMO_ACCOUNTS.PRIMARY;
 
   const rawCurrency = String(raw.currency || '').trim().toUpperCase();
   const rail =

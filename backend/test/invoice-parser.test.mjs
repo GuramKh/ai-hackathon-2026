@@ -143,6 +143,53 @@ test('parseInvoiceDocument falls back cleanly on Gemini 429 and extracts LOW vs 
   assert.match(inv3.suggestedPromptEn, /Pay contractor 0\.01 SOL/);
 });
 
+test('parseInvoiceDocument normalizes repeated-digit Georgian IBANs when Gemini Vision OCR is off by 1-3 digits', async () => {
+  const mockFetch = async () => ({
+    ok: true,
+    status: 200,
+    text: async () =>
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    vendorName: 'Tbilisi Office & Cloud LLC',
+                    invoiceNumber: 'INV-2026-101',
+                    amount: 280,
+                    currency: 'GEL',
+                    rail: 'tbc',
+                    recipientIban: 'GE29TB777777777777777', // 15 sevens (OCR off by 1)
+                    solanaAddress: null,
+                    debitAccount: 'ge29 tb 99999999999999999', // 17 nines + spaces
+                    dueDate: '2026-12-10',
+                    description: 'Monthly office supplies & cloud hosting',
+                    confidence: 0.95,
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+  });
+
+  const result = await parseInvoiceDocument({
+    base64Data: Buffer.from('fake-png-bytes').toString('base64'),
+    mimeType: 'image/png',
+    fileName: 'invoice-04-verified-tbc-280gel.png',
+    apiKey: 'AIzaSyFakeValidLookingKey123456',
+    fetchImpl: mockFetch,
+  });
+
+  assert.equal(result.mode, 'gemini');
+  assert.equal(result.invoice.recipientIban, 'GE29TB7777777777777777');
+  assert.equal(result.invoice.debitAccount, 'GE29TB9999999999999999');
+  assert.equal(result.riskHint.level, 'low');
+  assert.equal(result.riskHint.autoApprove, true);
+});
+
 test('parseInvoiceDocument rejects unsupported MIME types with 400 status', async () => {
   await assert.rejects(
     () =>

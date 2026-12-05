@@ -144,10 +144,27 @@ async function readJsonBody(req) {
 
   const raw = Buffer.concat(chunks).toString('utf8').trim();
   if (!raw) return {};
+  let parsed;
   try {
-    return JSON.parse(raw);
+    parsed = JSON.parse(raw);
   } catch {
     const err = new Error('Invalid JSON request body.');
+    err.status = 400;
+    throw err;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    const err = new Error('Request body must be a JSON object.');
+    err.status = 400;
+    throw err;
+  }
+  return parsed;
+}
+
+function decodePathId(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    const err = new Error('Invalid ID in URL.');
     err.status = 400;
     throw err;
   }
@@ -261,6 +278,19 @@ export function createServer({
         });
       }
 
+      // GET /api/invoices/payment-status?invoiceNumber=...
+      if (method === 'GET' && pathname === '/api/invoices/payment-status') {
+        const invoiceNumber = (url.searchParams.get('invoiceNumber') || '').trim();
+        if (!invoiceNumber) {
+          return sendJson(res, 400, { error: 'invoiceNumber query parameter is required.' });
+        }
+        const priorPayment =
+          typeof resolvedAgent.findPaidInvoice === 'function'
+            ? resolvedAgent.findPaidInvoice({ invoiceNumber })
+            : null;
+        return sendJson(res, 200, { invoiceNumber, alreadyPaid: priorPayment || null });
+      }
+
       // POST /api/invoices/parse
       if (method === 'POST' && pathname === '/api/invoices/parse') {
         const body = await readJsonBody(req);
@@ -272,10 +302,7 @@ export function createServer({
         const inv = parsed?.invoice;
         const priorPayment =
           inv?.invoiceNumber && typeof resolvedAgent.findPaidInvoice === 'function'
-            ? resolvedAgent.findPaidInvoice({
-                invoiceNumber: inv.invoiceNumber,
-                destination: inv.rail === 'solana' ? inv.solanaAddress : inv.recipientIban,
-              })
+            ? resolvedAgent.findPaidInvoice({ invoiceNumber: inv.invoiceNumber })
             : null;
         if (priorPayment) {
           return sendJson(res, 200, { ...parsed, payable: false, alreadyPaid: priorPayment });
@@ -290,6 +317,12 @@ export function createServer({
           return sendJson(res, 400, { error: 'prompt is required and must be a non-empty string.' });
         }
 
+        // Cancel the run if the client disconnects before it finishes.
+        const abortController = new AbortController();
+        res.on('close', () => {
+          if (!res.writableFinished) abortController.abort();
+        });
+
         const wantsStream =
           body.stream === true ||
           (typeof req.headers.accept === 'string' && req.headers.accept.includes('text/event-stream'));
@@ -303,6 +336,7 @@ export function createServer({
           });
 
           const writeSse = (eventName, data) => {
+            if (res.destroyed || res.writableEnded) return;
             res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
           };
 
@@ -310,14 +344,19 @@ export function createServer({
             prompt: body.prompt,
             lang: body.lang,
             onEvent: (event) => writeSse(event.type, event),
+            signal: abortController.signal,
           });
 
           writeSse('done', runResult);
-          res.end();
+          if (!res.destroyed) res.end();
           return;
         }
 
-        const runResult = await resolvedAgent.run({ prompt: body.prompt, lang: body.lang });
+        const runResult = await resolvedAgent.run({
+          prompt: body.prompt,
+          lang: body.lang,
+          signal: abortController.signal,
+        });
         return sendJson(res, 200, {
           runId: runResult.runId,
           lang: runResult.lang,
@@ -334,7 +373,7 @@ export function createServer({
       // GET /api/agent/runs/:runId
       const runMatch = pathname.match(/^\/api\/agent\/runs\/([^/]+)$/);
       if (method === 'GET' && runMatch) {
-        const runId = decodeURIComponent(runMatch[1]);
+        const runId = decodePathId(runMatch[1]);
         const run = resolvedAgent.getRun(runId);
         if (!run) {
           return sendJson(res, 404, { error: `Run "${runId}" not found.` });
@@ -345,7 +384,7 @@ export function createServer({
       // POST /api/agent/approvals/:approvalId
       const approvalMatch = pathname.match(/^\/api\/agent\/approvals\/([^/]+)$/);
       if (method === 'POST' && approvalMatch) {
-        const approvalId = decodeURIComponent(approvalMatch[1]);
+        const approvalId = decodePathId(approvalMatch[1]);
         const body = await readJsonBody(req);
         const result = await resolvedAgent.resolveApproval(approvalId, {
           decision: body.decision,
@@ -357,8 +396,15 @@ export function createServer({
       return sendJson(res, 404, { error: `Route ${method} ${pathname} not found.` });
     } catch (err) {
       const status = Number.isInteger(err.status) ? err.status : 500;
+      // Programming errors (TypeError etc.) must not leak internals to the client.
+      const isInternalBug = err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError;
+      if (isInternalBug) console.error(err);
+      if (res.headersSent) {
+        if (!res.destroyed) res.end();
+        return undefined;
+      }
       return sendJson(res, status, {
-        error: err.message || 'Internal Server Error',
+        error: isInternalBug ? 'Internal Server Error' : err.message || 'Internal Server Error',
         ...(err.code ? { code: err.code } : {}),
         ...(err.errors ? { errors: err.errors } : {}),
       });

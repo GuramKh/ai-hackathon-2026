@@ -23,6 +23,7 @@ function statusClass(status) {
     case 'pending':
       return 'history-status-pending';
     case 'rejected':
+    case 'failed':
     case 'error':
       return 'history-status-danger';
     default:

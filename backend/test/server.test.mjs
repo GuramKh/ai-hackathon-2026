@@ -152,3 +152,38 @@ test('POST /api/agent/run streams Server-Sent Events (SSE) when stream: true', a
   assert.match(rawText, /event: assistant_message/);
   assert.match(rawText, /event: done/);
 });
+
+test('API rejects non-object JSON bodies and malformed URL ids with 400', async (t) => {
+  const { baseUrl, close } = await startTestServer();
+  t.after(close);
+
+  for (const body of ['null', '[]', '42']) {
+    const res = await fetch(`${baseUrl}/api/agent/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    });
+    assert.equal(res.status, 400, body);
+    assert.match((await res.json()).error, /JSON object/);
+  }
+
+  const badRun = await fetch(`${baseUrl}/api/agent/runs/%E0%A4%A`);
+  assert.equal(badRun.status, 400);
+  const badApproval = await fetch(`${baseUrl}/api/agent/approvals/%E0%A4%A`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision: 'reject' }),
+  });
+  assert.equal(badApproval.status, 400);
+});
+
+test('GET /api/invoices/payment-status reports whether an invoice number was paid', async (t) => {
+  const { baseUrl, close } = await startTestServer();
+  t.after(close);
+
+  const missing = await fetch(`${baseUrl}/api/invoices/payment-status`);
+  assert.equal(missing.status, 400);
+  const res = await fetch(`${baseUrl}/api/invoices/payment-status?invoiceNumber=INV-NEVER-PAID-1`);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).alreadyPaid, null);
+});

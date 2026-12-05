@@ -110,6 +110,7 @@ FinPilot is a bilingual (**English / Georgian `KA`**) autonomous treasury agent 
 - `GET /api/solana/overview` — Solana Devnet treasury address, SOL/lamports balance, Explorer URL, and recent txs
 - `POST /api/solana/airdrop` — Requests a Solana Devnet faucet airdrop to fund the test treasury
 - `POST /api/invoices/parse` — Extracts structured payment fields, bilingual prompts, and pre-flight `riskHint` from base64 PDF/PNG/JPEG/WebP invoices
+- `GET /api/invoices/payment-status?invoiceNumber=…` — Reports whether an invoice number was already paid (or is being paid) in this server session
 - `POST /api/agent/run` — Runs FinPilot (supports JSON or `stream: true` SSE)
 - `GET /api/agent/runs/:runId` — Fetches run state and trace
 - `POST /api/agent/approvals/:approvalId` — Approves or rejects a paused HITL payment

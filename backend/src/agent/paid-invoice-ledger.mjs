@@ -1,32 +1,44 @@
 /**
  * In-memory ledger of invoices that FinPilot has already paid, used to block
- * duplicate payments of the same invoice (same invoice number + same destination).
+ * duplicate payments. An invoice number can be paid only once, whatever the
+ * recipient, and numbers that differ only in separators or case are the same.
  */
 
-const INVOICE_NUMBER_REGEX = /(?:invoice|ინვოის[^\s#]*)\s*#+\s*([A-Za-z0-9][A-Za-z0-9._/-]*)/i;
+// "Invoice #INV-2026-101", "invoice INV-2026-101", "Invoice No. 42", "inv: A-7", "ინვოისისთვის #X".
+const INVOICE_NUMBER_REGEX =
+  /(?:\binvoice\b|\binv\b\.?|ინვოის[^\s#:№]*)\s*(?:(?:no|nr|num|number)\b\.?\s*)?[:#№]*\s*([A-Za-z0-9][A-Za-z0-9._/-]*(?:\s+\d[A-Za-z0-9._/-]*)*)/giu;
+
+export function normalizeInvoiceNumber(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const cleaned = String(value).normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return cleaned || null;
+}
+
+/** All invoice numbers referenced in a free-text prompt or description (display form, deduplicated). */
+export function extractInvoiceNumbers(text) {
+  const found = new Map();
+  for (const match of String(text || '').matchAll(INVOICE_NUMBER_REGEX)) {
+    const display = match[1].replace(/[._/-]+$/, '').toUpperCase();
+    if (!/\d/.test(display)) continue;
+    const key = normalizeInvoiceNumber(display);
+    if (key && !found.has(key)) found.set(key, display);
+  }
+  return [...found.values()];
+}
+
+function displayInvoiceNumber(value) {
+  return String(value).trim().replace(/^#+/, '').toUpperCase();
+}
 
 export function extractInvoiceNumber(text) {
-  const match = String(text || '').match(INVOICE_NUMBER_REGEX);
-  if (!match) return null;
-  const cleaned = match[1].replace(/[._/-]+$/, '');
-  return cleaned ? cleaned.toUpperCase() : null;
-}
-
-function normalizeInvoiceNumber(value) {
-  if (typeof value !== 'string') return null;
-  const cleaned = value.trim().replace(/^#/, '').replace(/[._/-]+$/, '');
-  return cleaned ? cleaned.toUpperCase() : null;
-}
-
-function normalizeDestination(value) {
-  return String(value || '').replace(/\s+/g, '').toUpperCase();
+  return extractInvoiceNumbers(text)[0] || null;
 }
 
 /** Lists the payment destinations of an approval-gated tool call. */
 export function listPaymentDestinations(toolName, args = {}) {
   if (toolName === 'execute_solana_devnet_payout') {
     return args.toAddress
-      ? [{ destination: args.toAddress, amount: args.amountSol, currency: 'SOL' }]
+      ? [{ destination: args.toAddress, amount: args.amountSol, currency: 'SOL', description: args.memo }]
       : [];
   }
   const orders =
@@ -37,12 +49,13 @@ export function listPaymentDestinations(toolName, args = {}) {
         : null;
   if (!Array.isArray(orders)) return [];
   return orders
-    .filter((o) => o && o.creditAccount)
+    .filter((o) => o && (o.creditAccount || o.treasuryCode))
     .map((o) => ({
-      destination: o.creditAccount,
+      destination: o.creditAccount || o.treasuryCode,
       amount: o.amount,
       currency: o.currency,
       transferExternalId: o.transferExternalId,
+      description: o.description,
     }));
 }
 
@@ -50,42 +63,35 @@ export class PaidInvoiceLedger {
   #paid = new Map();
   #inFlight = new Set();
 
-  static key(invoiceNumber, destination) {
-    const number = normalizeInvoiceNumber(invoiceNumber);
-    const dest = normalizeDestination(destination);
-    return number && dest ? `${number}|${dest}` : null;
-  }
-
-  /** Returns the earlier payment record for this invoice, or null. */
-  find(invoiceNumber, destination) {
-    const key = PaidInvoiceLedger.key(invoiceNumber, destination);
-    if (!key) return null;
-    const entry = this.#paid.get(key);
-    if (entry) return structuredClone(entry);
-    if (this.#inFlight.has(key)) {
-      return { invoiceNumber: normalizeInvoiceNumber(invoiceNumber), destination, inProgress: true };
+  /** Returns the earlier payment (or in-flight payment) of any of these invoice numbers, or null. */
+  find(invoiceNumbers) {
+    const list = Array.isArray(invoiceNumbers) ? invoiceNumbers : [invoiceNumbers];
+    for (const raw of list) {
+      const key = normalizeInvoiceNumber(raw);
+      if (!key) continue;
+      const entry = this.#paid.get(key);
+      if (entry) return structuredClone(entry);
+      if (this.#inFlight.has(key)) return { invoiceNumber: displayInvoiceNumber(raw), inProgress: true };
     }
     return null;
   }
 
-  /** Marks keys as being paid right now so a concurrent second payment is refused. */
-  reserve(invoiceNumber, destinations) {
-    const keys = destinations
-      .map((d) => PaidInvoiceLedger.key(invoiceNumber, d.destination))
-      .filter(Boolean);
+  /** Marks invoice numbers as being paid right now so a concurrent second payment is refused. */
+  reserve(invoiceNumbers) {
+    const keys = [...new Set((invoiceNumbers || []).map(normalizeInvoiceNumber).filter(Boolean))];
     for (const key of keys) this.#inFlight.add(key);
     return keys;
   }
 
   release(keys) {
-    for (const key of keys) this.#inFlight.delete(key);
+    for (const key of keys || []) this.#inFlight.delete(key);
   }
 
   record(invoiceNumber, { destination, amount, currency, reference = null, runId = null }) {
-    const key = PaidInvoiceLedger.key(invoiceNumber, destination);
-    if (!key) return;
+    const key = normalizeInvoiceNumber(invoiceNumber);
+    if (!key || this.#paid.has(key)) return;
     this.#paid.set(key, {
-      invoiceNumber: normalizeInvoiceNumber(invoiceNumber),
+      invoiceNumber: displayInvoiceNumber(invoiceNumber),
       destination,
       amount,
       currency,

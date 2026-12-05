@@ -329,7 +329,7 @@ test('createLlmProvider falls back cleanly to demo agent when external LLM throw
   assert.ok(Array.isArray(turn.toolCalls) && turn.toolCalls.length > 0);
 });
 
-function makeTransferAgent({ creditAccount, amount }) {
+function makeTransferAgent(target) {
   let ext = 0;
   return makeDemoAgent({
     llmProvider: {
@@ -351,8 +351,8 @@ function makeTransferAgent({ creditAccount, amount }) {
                     transferExternalId: `ext-dup-${ext}`,
                     transferType: 'TransferWithinBank',
                     debitAccount: 'GE48TB7873440574631292',
-                    creditAccount,
-                    amount,
+                    creditAccount: target.creditAccount,
+                    amount: target.amount,
                     currency: 'GEL',
                     description: 'Invoice payment',
                   },
@@ -384,6 +384,62 @@ test('FinPilotAgent blocks a second auto-approved payment of the same invoice', 
   const plain = 'Transfer 280 GEL from GE48TB7873440574631292 to GE29TB7777777777777777';
   assert.equal((await agent.run({ prompt: plain })).status, 'completed');
   assert.equal((await agent.run({ prompt: plain })).status, 'completed');
+});
+
+test('Duplicate guard matches invoice numbers written without "#", with other separators, or paid to another IBAN', async () => {
+  const target = { creditAccount: 'GE29TB7777777777777777', amount: 280 };
+  const agent = makeTransferAgent(target);
+  const first = await agent.run({
+    prompt: 'Transfer 280 GEL from GE48TB7873440574631292 to GE29TB7777777777777777 for Invoice #INV-2026-101 (Acme)',
+  });
+  assert.equal(first.status, 'completed');
+
+  const variants = [
+    'Transfer 280 GEL from GE48TB7873440574631292 to GE29TB7777777777777777 for Invoice INV-2026-101',
+    'Transfer 280 GEL from GE48TB7873440574631292 to GE29TB7777777777777777 for invoice no. inv 2026 101',
+    'Transfer 280 GEL from GE48TB7873440574631292 to GE29TB7777777777777777 for Invoice #INV_2026/101',
+  ];
+  for (const prompt of variants) {
+    const run = await agent.run({ prompt });
+    assert.equal(run.status, 'failed', prompt);
+    assert.ok(run.trace.some((e) => e.type === 'error' && e.code === 'DUPLICATE_INVOICE_PAYMENT'), prompt);
+  }
+
+  target.creditAccount = 'GE29TB9999999999999999';
+  const otherIban = await agent.run({
+    prompt: 'Transfer 280 GEL from GE48TB7873440574631292 to GE29TB9999999999999999 for Invoice #INV-2026-101',
+  });
+  assert.equal(otherIban.status, 'failed');
+  assert.ok(otherIban.trace.some((e) => e.code === 'DUPLICATE_INVOICE_PAYMENT'));
+
+  // A different invoice number is still payable.
+  target.creditAccount = 'GE29TB7777777777777777';
+  const other = await agent.run({
+    prompt: 'Transfer 280 GEL from GE48TB7873440574631292 to GE29TB7777777777777777 for Invoice #INV-2026-1010',
+  });
+  assert.equal(other.status, 'completed');
+});
+
+test('FinPilotAgent.run stops with status "cancelled" when its abort signal fires', async () => {
+  const controller = new AbortController();
+  let turns = 0;
+  const agent = makeDemoAgent({
+    llmProvider: {
+      provider: 'mock',
+      async nextTurn() {
+        turns += 1;
+        controller.abort();
+        return {
+          type: 'tool_calls',
+          toolCalls: [{ id: 'tc-1', name: 'get_account_balance', args: { accountNumber: 'GE48TB7873440574631292' } }],
+        };
+      },
+    },
+  });
+  const run = await agent.run({ prompt: 'Show balances', signal: controller.signal });
+  assert.equal(run.status, 'cancelled');
+  assert.equal(turns, 1);
+  assert.ok(run.trace.some((e) => e.type === 'error' && e.code === 'RUN_CANCELLED'));
 });
 
 test('FinPilotAgent refuses to approve a second pending approval for an invoice that was paid meanwhile', async () => {

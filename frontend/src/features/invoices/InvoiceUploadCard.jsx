@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { parseInvoice } from '../../api/client.js';
+import { fetchInvoicePaymentStatus, parseInvoice } from '../../api/client.js';
 import { localizeRiskReason } from '../../i18n/translations.js';
 
 // Backend caps the base64 payload at 6 MiB, i.e. 4.5 MiB of raw file bytes.
@@ -9,6 +9,7 @@ function localizeInvoiceError(message, t) {
   const msg = String(message || '');
   if (/empty/i.test(msg)) return t.invoiceEmptyError;
   if (/not a valid PDF|not valid base64/i.test(msg)) return t.invoiceInvalidPdf;
+  if (/not a valid (PNG|JPEG|WebP)|valid PNG, JPEG or WebP/i.test(msg)) return t.invoiceInvalidImage;
   if (/exceeds|413/i.test(msg)) return t.invoiceTooLarge;
   if (/failed to fetch|networkerror|load failed/i.test(msg)) return t.offlineBanner;
   return msg || t.invoiceReadError;
@@ -46,6 +47,15 @@ function readFileAsBase64(file) {
   });
 }
 
+function formatPaidAt(iso, lang) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return String(iso);
+  return date.toLocaleString(lang === 'ka' ? 'ka-GE' : 'en-US', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+}
+
 function formatInvoiceAmount(amount, currency) {
   if (typeof amount !== 'number' || Number.isNaN(amount)) return '—';
   const maxDigits = currency === 'SOL' ? 6 : 2;
@@ -62,6 +72,7 @@ export default function InvoiceUploadCard({
   onPay,
   onNewInvoice,
   resetKey = 0,
+  paymentCheckKey = 0,
   disabled = false,
 }) {
   const [expanded, setExpanded] = useState(true);
@@ -71,9 +82,15 @@ export default function InvoiceUploadCard({
   const [fileName, setFileName] = useState('');
   const [parsedResult, setParsedResult] = useState(null);
   const fileInputRef = useRef(null);
+  const dropzoneRef = useRef(null);
+  const parseAbortRef = useRef(null);
 
   useEffect(() => {
     if (resetKey > 0) {
+      // Drop any in-flight parse so its result can't reappear after the reset.
+      parseAbortRef.current?.abort();
+      parseAbortRef.current = null;
+      setParsing(false);
       setParsedResult(null);
       setFileName('');
       setError('');
@@ -82,6 +99,43 @@ export default function InvoiceUploadCard({
       }
     }
   }, [resetKey]);
+
+  useEffect(() => () => parseAbortRef.current?.abort(), []);
+
+  // After a run or approval finishes, re-check whether the shown invoice has been paid meanwhile.
+  const checkedInvoiceNumber = parsedResult?.invoice?.invoiceNumber || '';
+  const needsPaymentCheck = !parsedResult?.alreadyPaid || parsedResult.alreadyPaid.inProgress;
+  useEffect(() => {
+    if (paymentCheckKey === 0 || !checkedInvoiceNumber || !needsPaymentCheck) return undefined;
+    let cancelled = false;
+    fetchInvoicePaymentStatus(checkedInvoiceNumber)
+      .then((status) => {
+        if (cancelled) return;
+        setParsedResult((prev) => {
+          if (!prev || prev.invoice?.invoiceNumber !== checkedInvoiceNumber) return prev;
+          if (!status?.alreadyPaid) {
+            if (!prev.alreadyPaid) return prev;
+            const { alreadyPaid: _dropped, ...rest } = prev;
+            return {
+              ...rest,
+              payable: !(rest.missingFields?.length > 0) && !(rest.suspiciousFields?.length > 0),
+            };
+          }
+          return {
+            ...prev,
+            payable: false,
+            alreadyPaid: status.alreadyPaid,
+          };
+        });
+      })
+      .catch(() => {
+        // The status check is best-effort; the backend duplicate guard still applies.
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paymentCheckKey]);
 
   const handleFile = async (file) => {
     if (!file || parsing) return;
@@ -109,19 +163,32 @@ export default function InvoiceUploadCard({
     setParsedResult(null);
     setFileName(file.name);
 
+    parseAbortRef.current?.abort();
+    const controller = new AbortController();
+    parseAbortRef.current = controller;
+
     try {
       const base64Data = await readFileAsBase64(file);
-      const response = await parseInvoice({
-        fileName: file.name,
-        mimeType,
-        base64Data,
-      });
+      if (controller.signal.aborted) return;
+      const response = await parseInvoice(
+        {
+          fileName: file.name,
+          mimeType,
+          base64Data,
+        },
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
       setParsedResult(response);
     } catch (err) {
+      if (controller.signal.aborted || err?.name === 'AbortError') return;
       setParsedResult(null);
       setError(localizeInvoiceError(err?.message, t));
     } finally {
-      setParsing(false);
+      if (parseAbortRef.current === controller) {
+        parseAbortRef.current = null;
+        setParsing(false);
+      }
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
@@ -142,6 +209,8 @@ export default function InvoiceUploadCard({
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
+    // The Clear button unmounts with the preview; keep keyboard focus on the dropzone.
+    dropzoneRef.current?.focus();
   };
 
   const handlePayClick = () => {
@@ -156,7 +225,11 @@ export default function InvoiceUploadCard({
   const inv = parsedResult?.invoice;
   const risk = parsedResult?.riskHint;
   const alreadyPaid = parsedResult?.alreadyPaid || null;
+  const paymentInProgress = Boolean(alreadyPaid?.inProgress);
   const missingFields = Array.isArray(parsedResult?.missingFields) ? parsedResult.missingFields : [];
+  const suspiciousFields = Array.isArray(parsedResult?.suspiciousFields)
+    ? parsedResult.suspiciousFields
+    : [];
   const hasDestination = inv?.rail === 'solana' ? Boolean(inv?.solanaAddress) : Boolean(inv?.recipientIban);
   const isPayable =
     Boolean(inv) &&
@@ -164,6 +237,7 @@ export default function InvoiceUploadCard({
     typeof inv.amount === 'number' &&
     inv.amount > 0 &&
     hasDestination;
+  const payBlockedId = 'invoice-pay-blocked-reason';
   const riskLevel = risk?.level || 'medium';
   const riskBadgeClass =
     riskLevel === 'low' ? 'risk-low' : riskLevel === 'high' ? 'risk-high' : 'risk-medium';
@@ -189,6 +263,7 @@ export default function InvoiceUploadCard({
       {expanded && (
         <>
           <div
+            ref={dropzoneRef}
             role="button"
             tabIndex={0}
             className={`invoice-dropzone ${dragging ? 'dragging' : ''} ${parsing ? 'busy' : ''}`}
@@ -244,7 +319,9 @@ export default function InvoiceUploadCard({
                       : t.invoiceModeFallback}
                   </span>
                   {alreadyPaid ? (
-                    <span className="risk-pill risk-high">{t.invoiceAlreadyPaidBadge}</span>
+                    <span className={`risk-pill ${paymentInProgress ? 'risk-medium' : 'risk-high'}`}>
+                      {paymentInProgress ? t.invoicePaymentInProgressBadge : t.invoiceAlreadyPaidBadge}
+                    </span>
                   ) : (
                     <span className={`risk-pill ${riskBadgeClass}`}>
                       {t.riskLevelLabels?.[riskLevel] || riskLevel.toUpperCase()} ·{' '}
@@ -287,16 +364,31 @@ export default function InvoiceUploadCard({
                 </div>
               </div>
 
-              {alreadyPaid && (
-                <div className="invoice-error" role="alert">
+              {alreadyPaid && paymentInProgress && (
+                <div className="invoice-error" role="alert" id={payBlockedId}>
+                  {t.invoicePaymentInProgress}
+                </div>
+              )}
+
+              {alreadyPaid && !paymentInProgress && (
+                <div className="invoice-error" role="alert" id={payBlockedId}>
                   {t.invoiceAlreadyPaid}
-                  {alreadyPaid.paidAt && ` ${t.invoiceAlreadyPaidAt}: ${new Date(alreadyPaid.paidAt).toLocaleString(lang === 'ka' ? 'ka-GE' : 'en-GB')}.`}
+                  {alreadyPaid.paidAt && ` ${t.invoiceAlreadyPaidAt}: ${formatPaidAt(alreadyPaid.paidAt, lang)}.`}
                   {alreadyPaid.reference != null && ` ${t.invoiceAlreadyPaidRef}: ${alreadyPaid.reference}.`}
                 </div>
               )}
 
-              {!isPayable && !alreadyPaid && (
-                <div className="invoice-error" role="alert">
+              {!alreadyPaid && suspiciousFields.length > 0 && (
+                <div className="invoice-error" role="alert" id={payBlockedId}>
+                  {t.invoiceSuspicious}{' '}
+                  {suspiciousFields
+                    .map((f) => (f === 'invoiceNumber' ? t.invoiceNumberLabel : t.invoiceVendorLabel))
+                    .join(', ')}
+                </div>
+              )}
+
+              {!isPayable && !alreadyPaid && suspiciousFields.length === 0 && (
+                <div className="invoice-error" role="alert" id={payBlockedId}>
                   {t.invoiceIncomplete}{' '}
                   {(missingFields.length > 0
                     ? missingFields
@@ -330,6 +422,7 @@ export default function InvoiceUploadCard({
                   className="btn btn-primary"
                   onClick={handlePayClick}
                   disabled={disabled || parsing || !isPayable}
+                  aria-describedby={!isPayable ? payBlockedId : undefined}
                 >
                   {t.invoicePayButton}
                 </button>

@@ -62,8 +62,15 @@ export async function streamAgentRun(prompt, { lang, onEvent, onDone, signal } =
   });
 
   if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(errText || `Agent run failed (${res.status})`);
+    const errText = await res.text().catch(() => '');
+    let message = errText;
+    try {
+      const parsed = JSON.parse(errText);
+      if (parsed && typeof parsed.error === 'string') message = parsed.error;
+    } catch {
+      // Not JSON; keep the raw text.
+    }
+    throw new Error(message || `Agent run failed (${res.status})`);
   }
 
   if (!res.body) {
@@ -142,11 +149,23 @@ export async function resolveApproval(approvalId, { decision, reason = '' }) {
   return data;
 }
 
-export async function parseInvoice({ fileName, mimeType, base64Data }) {
+export async function fetchInvoicePaymentStatus(invoiceNumber) {
+  const res = await fetch(
+    apiUrl(`/api/invoices/payment-status?invoiceNumber=${encodeURIComponent(invoiceNumber)}`),
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Invoice payment status failed (${res.status})`);
+  }
+  return data;
+}
+
+export async function parseInvoice({ fileName, mimeType, base64Data }, { signal } = {}) {
   const res = await fetch(apiUrl('/api/invoices/parse'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ fileName, mimeType, base64Data }),
+    signal,
   });
 
   const data = await res.json().catch(() => ({}));

@@ -16,6 +16,7 @@ import TraceTimeline from './features/agent/TraceTimeline.jsx';
 import { COPY } from './i18n/translations.js';
 
 const HISTORY_STORAGE_KEY = 'finpilot.runHistory.v1';
+const HISTORY_CLEARED_KEY = 'finpilot.runHistory.clearedAt';
 const LANG_STORAGE_KEY = 'finpilot.lang';
 const MAX_HISTORY_RUNS = 25;
 
@@ -27,14 +28,69 @@ function loadSavedLang() {
   }
 }
 
-function loadSavedHistory() {
+function readStoredHistory() {
   try {
     const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed.slice(0, MAX_HISTORY_RUNS) : [];
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
+}
+
+function readHistoryClearedAt() {
+  try {
+    return Number(localStorage.getItem(HISTORY_CLEARED_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function entryVersion(entry) {
+  return Date.parse(entry?.updatedAt || entry?.timestamp || '') || 0;
+}
+
+function entryStartedAt(entry) {
+  return Date.parse(entry?.timestamp || '') || 0;
+}
+
+/**
+ * Merges run histories from this tab and from storage (written by other tabs): per run id the
+ * most recently updated entry wins, runs older than the last "Clear history" are dropped.
+ */
+function mergeHistories(primary, secondary, clearedAt = 0) {
+  const byId = new Map();
+  for (const entry of [...primary, ...secondary]) {
+    if (!entry?.id) continue;
+    const existing = byId.get(entry.id);
+    if (
+      !existing ||
+      entryVersion(entry) > entryVersion(existing) ||
+      (entryVersion(entry) === entryVersion(existing) &&
+        existing.status === 'pending' &&
+        entry.status !== 'pending')
+    ) {
+      byId.set(entry.id, entry);
+    }
+  }
+  return [...byId.values()]
+    .filter((entry) => entryVersion(entry) > clearedAt)
+    .sort((a, b) => entryStartedAt(b) - entryStartedAt(a))
+    .slice(0, MAX_HISTORY_RUNS);
+}
+
+function loadSavedHistory() {
+  const now = new Date().toISOString();
+  // A run still "pending" without an approval was interrupted (reload, closed tab) and will never finish.
+  return mergeHistories(readStoredHistory(), [], readHistoryClearedAt()).map((entry) =>
+    entry.status === 'pending' && !entry.activeApproval
+      ? { ...entry, status: 'cancelled', updatedAt: now }
+      : entry,
+  );
+}
+
+function sameHistory(a, b) {
+  return a.length === b.length && a.every((entry, i) => entry === b[i]);
 }
 
 export default function App() {
@@ -43,6 +99,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.lang = lang;
+    document.title = COPY[lang].docTitle;
     try {
       localStorage.setItem(LANG_STORAGE_KEY, lang);
     } catch {
@@ -69,24 +126,69 @@ export default function App() {
   const [activeRunId, setActiveRunId] = useState(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [invoiceResetKey, setInvoiceResetKey] = useState(0);
+  const [invoicePaymentCheckKey, setInvoicePaymentCheckKey] = useState(0);
+  const [announcement, setAnnouncement] = useState('');
 
   const abortRef = useRef(null);
   const activeRunIdRef = useRef(null);
+  const commandInputRef = useRef(null);
+  const errorSourceRef = useRef(null);
 
+  // Persist history, merging in whatever other tabs have written since.
   useEffect(() => {
     try {
-      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(runHistory.slice(0, MAX_HISTORY_RUNS)));
+      const merged = mergeHistories(runHistory, readStoredHistory(), readHistoryClearedAt());
+      const serialized = JSON.stringify(merged);
+      if (localStorage.getItem(HISTORY_STORAGE_KEY) !== serialized) {
+        localStorage.setItem(HISTORY_STORAGE_KEY, serialized);
+      }
+      if (!sameHistory(merged, runHistory)) setRunHistory(merged);
     } catch {
       // Ignore storage quota errors
     }
   }, [runHistory]);
 
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key !== null && e.key !== HISTORY_STORAGE_KEY && e.key !== HISTORY_CLEARED_KEY) return;
+      setRunHistory((prev) => {
+        const merged = mergeHistories(prev, readStoredHistory(), readHistoryClearedAt());
+        return sameHistory(merged, prev) ? prev : merged;
+      });
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
   const upsertRunHistory = useCallback((entry) => {
+    const stamped = { ...entry, updatedAt: new Date().toISOString() };
+    setRunHistory((prev) => mergeHistories([stamped, ...prev.filter((r) => r.id !== entry.id)], []));
+  }, []);
+
+  const patchRunHistory = useCallback((id, patch) => {
     setRunHistory((prev) => {
-      const filtered = prev.filter((r) => r.id !== entry.id);
-      return [entry, ...filtered].slice(0, MAX_HISTORY_RUNS);
+      const existing = prev.find((r) => r.id === id);
+      if (!existing) return prev;
+      const updated = { ...existing, ...patch(existing), updatedAt: new Date().toISOString() };
+      return prev.map((r) => (r.id === id ? updated : r));
     });
   }, []);
+
+  // Errors from agent runs/approvals must not be cleared by an unrelated dashboard reload.
+  const showError = useCallback((message, source = 'action') => {
+    errorSourceRef.current = message ? source : null;
+    setBackendError(message || '');
+  }, []);
+
+  // Return keyboard focus to the command input when a run ends and focus was lost.
+  const wasRunningRef = useRef(false);
+  useEffect(() => {
+    if (wasRunningRef.current && !isRunning) {
+      const active = document.activeElement;
+      if (!active || active === document.body) commandInputRef.current?.focus();
+    }
+    wasRunningRef.current = isRunning;
+  }, [isRunning]);
 
   // Read translations through a ref so switching language doesn't refetch the dashboard.
   const tRef = useRef(t);
@@ -120,20 +222,24 @@ export default function App() {
       }
 
       const firstFailure = [h, ov].find((r) => r.status === 'rejected');
-      setBackendError(firstFailure ? firstFailure.reason?.message || t.offlineBanner : '');
+      if (firstFailure) {
+        showError(firstFailure.reason?.message || t.offlineBanner, 'dashboard');
+      } else if (errorSourceRef.current === 'dashboard') {
+        showError('');
+      }
     } finally {
       setLoadingOverview(false);
     }
-  }, []);
+  }, [showError]);
 
   const handleSolanaAirdrop = async () => {
     setAirdropBusy(true);
-    setBackendError('');
+    showError('');
     try {
       const result = await requestSolanaAirdrop(1);
       if (result?.overview) setSolanaOverview(result.overview);
     } catch (err) {
-      setBackendError(err.message);
+      showError(err.message);
     } finally {
       setAirdropBusy(false);
     }
@@ -152,8 +258,8 @@ export default function App() {
     setActiveApproval(null);
     setActiveRunId(null);
     activeRunIdRef.current = null;
-    setBackendError('');
-  }, []);
+    showError('');
+  }, [showError]);
 
   const executePrompt = async (inputPrompt, { keepInvoice = false } = {}) => {
     const cleaned = inputPrompt.trim();
@@ -177,7 +283,8 @@ export default function App() {
     setEvents([]);
     setReply('');
     setActiveApproval(null);
-    setBackendError('');
+    showError('');
+    setAnnouncement(t.liveRunStarted);
 
     let latestEvents = [];
     let latestReply = '';
@@ -194,8 +301,10 @@ export default function App() {
       events: [],
     });
 
+    const isActiveRun = () => activeRunIdRef.current === runId;
+
     try {
-      await streamAgentRun(cleaned, {
+      const finalRun = await streamAgentRun(cleaned, {
         lang,
         signal: controller.signal,
         onEvent: (ev) => {
@@ -224,11 +333,22 @@ export default function App() {
             latestEvents = finalRun.trace;
             setEvents(finalRun.trace);
           }
-          latestStatus = latestApproval
-            ? latestApproval.status === 'pending'
+          const runStatus = finalRun?.status;
+          latestStatus =
+            latestApproval?.status === 'pending' || runStatus === 'awaiting_approval'
               ? 'pending'
-              : latestApproval.status
-            : 'completed';
+              : runStatus === 'failed' || latestApproval?.status === 'failed'
+                ? 'failed'
+                : runStatus === 'cancelled'
+                  ? 'cancelled'
+                  : latestApproval?.status || 'completed';
+          setAnnouncement(
+            latestStatus === 'pending'
+              ? t.liveApprovalRequired
+              : latestStatus === 'failed' || latestStatus === 'cancelled'
+                ? t.liveRunFailed
+                : t.liveRunFinished,
+          );
           upsertRunHistory({
             id: runId,
             prompt: cleaned,
@@ -240,9 +360,24 @@ export default function App() {
           });
         },
       });
+      if (!finalRun && !controller.signal.aborted) {
+        throw new Error(t.streamEndedError);
+      }
     } catch (err) {
-      if (err.name !== 'AbortError') {
-        setBackendError(err.message);
+      if (err.name === 'AbortError' || controller.signal.aborted) {
+        // Interrupted by a new invoice, a history selection or another run.
+        upsertRunHistory({
+          id: runId,
+          prompt: cleaned,
+          timestamp,
+          status: 'cancelled',
+          reply: latestReply,
+          activeApproval: latestApproval,
+          events: latestEvents,
+        });
+      } else {
+        setAnnouncement(t.liveRunFailed);
+        showError(err.message);
         const errEvent = {
           seq: latestEvents.length + 1,
           type: 'error',
@@ -262,7 +397,10 @@ export default function App() {
         });
       }
     } finally {
-      setIsRunning(false);
+      if (isActiveRun() || !abortRef.current || abortRef.current === controller) {
+        setIsRunning(false);
+      }
+      setInvoicePaymentCheckKey((k) => k + 1);
     }
   };
 
@@ -272,64 +410,64 @@ export default function App() {
   };
 
   const handleApprovalDecision = async (approvalId, decision, reason) => {
+    // The approval belongs to the run shown when the button was clicked; another run may be
+    // active by the time the response arrives, so results go to this run id only.
+    const runIdAtClick = activeRunIdRef.current;
+    const isStillShown = () => activeRunIdRef.current === runIdAtClick;
+    const eventsAtClick = events;
+    const replyAtClick = reply;
     setApprovalBusy(true);
-    setBackendError('');
+    showError('');
     try {
       const { approval, run } = await resolveApproval(approvalId, { decision, reason });
-      setActiveApproval(approval);
-      const nextEvents = run?.trace || events;
-      const nextReply = run?.reply || reply;
-      if (run?.trace) setEvents(run.trace);
-      if (run?.reply) setReply(run.reply);
+      const nextEvents = run?.trace || eventsAtClick;
+      const nextReply = run?.reply || replyAtClick;
+      if (isStillShown()) {
+        setActiveApproval(approval);
+        if (run?.trace) setEvents(run.trace);
+        if (run?.reply) setReply(run.reply);
+      }
 
-      const currentId = activeRunIdRef.current;
-      if (currentId) {
+      if (runIdAtClick) {
         const nextStatus =
-          approval?.status === 'approved' || decision === 'approve'
-            ? 'approved'
-            : approval?.status === 'rejected' || decision === 'reject'
-              ? 'rejected'
-              : 'completed';
-        setRunHistory((prev) => {
-          const existing = prev.find((r) => r.id === currentId);
-          const updated = {
-            id: currentId,
-            prompt: existing?.prompt || prompt,
-            timestamp: existing?.timestamp || new Date().toISOString(),
-            status: nextStatus,
-            reply: nextReply,
-            activeApproval: approval,
-            events: nextEvents,
-          };
-          return [updated, ...prev.filter((r) => r.id !== currentId)].slice(0, MAX_HISTORY_RUNS);
-        });
+          approval?.status === 'failed' || run?.status === 'failed'
+            ? 'failed'
+            : approval?.status === 'approved' || decision === 'approve'
+              ? 'approved'
+              : approval?.status === 'rejected' || decision === 'reject'
+                ? 'rejected'
+                : 'completed';
+        patchRunHistory(runIdAtClick, () => ({
+          status: nextStatus,
+          reply: nextReply,
+          activeApproval: approval,
+          events: nextEvents,
+        }));
       }
       await loadDashboard();
     } catch (err) {
-      setBackendError(err.message);
-      setActiveApproval((prev) =>
-        prev && prev.approvalId === approvalId
-          ? { ...prev, status: 'failed', executionError: err.message }
-          : prev,
-      );
-      const currentId = activeRunIdRef.current;
-      if (currentId) {
-        setRunHistory((prev) =>
-          prev.map((item) =>
-            item.id === currentId
-              ? {
-                  ...item,
-                  status: 'error',
-                  activeApproval: item.activeApproval
-                    ? { ...item.activeApproval, status: 'failed', executionError: err.message }
-                    : item.activeApproval,
-                }
-              : item,
-          ),
+      const failureReply = `${t.approvalFailedReply} ${err.message}`;
+      if (isStillShown()) {
+        showError(err.message);
+        setReply(failureReply);
+        setActiveApproval((prev) =>
+          prev && prev.approvalId === approvalId
+            ? { ...prev, status: 'failed', executionError: err.message }
+            : prev,
         );
+      }
+      if (runIdAtClick) {
+        patchRunHistory(runIdAtClick, (item) => ({
+          status: 'failed',
+          reply: failureReply,
+          activeApproval: item.activeApproval
+            ? { ...item.activeApproval, status: 'failed', executionError: err.message }
+            : item.activeApproval,
+        }));
       }
     } finally {
       setApprovalBusy(false);
+      setInvoicePaymentCheckKey((k) => k + 1);
     }
   };
 
@@ -343,12 +481,19 @@ export default function App() {
     setReply(run.reply || '');
     setActiveApproval(run.activeApproval || null);
     setEvents(Array.isArray(run.events) ? run.events : []);
-    setBackendError('');
+    showError('');
     setInvoiceResetKey((k) => k + 1);
     setDrawerOpen(false);
   };
 
   const handleClearHistory = () => {
+    try {
+      // Tombstone so other open tabs drop their copies instead of re-adding them.
+      localStorage.setItem(HISTORY_CLEARED_KEY, String(Date.now()));
+      localStorage.setItem(HISTORY_STORAGE_KEY, '[]');
+    } catch {
+      // Ignore storage errors
+    }
     setRunHistory([]);
     setActiveRunId(null);
     activeRunIdRef.current = null;
@@ -365,12 +510,18 @@ export default function App() {
             type="button"
             className="hamburger-btn"
             onClick={() => setDrawerOpen(true)}
-            aria-label={t.historyButtonLabel}
+            aria-label={
+              runHistory.length > 0
+                ? `${t.historyButtonLabel} (${runHistory.length})`
+                : t.historyButtonLabel
+            }
             title={t.historyButtonLabel}
           >
             <span aria-hidden="true">☰</span>
             {runHistory.length > 0 && (
-              <span className="hamburger-badge">{runHistory.length}</span>
+              <span className="hamburger-badge" aria-hidden="true">
+                {runHistory.length}
+              </span>
             )}
           </button>
           <div className="brand-mark" aria-hidden="true">
@@ -416,6 +567,9 @@ export default function App() {
       </header>
 
       <main className="main-content">
+        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {announcement}
+        </div>
         {backendError && (
           <div className="alert-error" role="alert">
             <strong>
@@ -449,6 +603,7 @@ export default function App() {
 
           <form className="command-form" onSubmit={handleSubmit}>
             <input
+              ref={commandInputRef}
               type="text"
               className="command-input"
               value={prompt}
@@ -484,6 +639,7 @@ export default function App() {
             lang={lang}
             t={t}
             resetKey={invoiceResetKey}
+            paymentCheckKey={invoicePaymentCheckKey}
             onNewInvoice={handleNewInvoice}
             onPay={(p) => executePrompt(p, { keepInvoice: true })}
             disabled={isRunning}
@@ -493,6 +649,7 @@ export default function App() {
         <div className="workspace-grid">
           <div className="workspace-left">
             <ApprovalCard
+              key={activeApproval?.approvalId || 'none'}
               approval={activeApproval}
               t={t}
               onDecision={handleApprovalDecision}
@@ -504,7 +661,7 @@ export default function App() {
                 <h2>{t.assistantTitle}</h2>
               </div>
               {reply ? (
-                <MarkdownSummary content={reply} />
+                <MarkdownSummary content={reply} lang={lang} />
               ) : (
                 <p className="muted">{t.emptyAssistant}</p>
               )}

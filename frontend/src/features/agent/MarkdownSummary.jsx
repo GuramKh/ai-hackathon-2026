@@ -12,12 +12,14 @@ function renderInline(text, keyPrefix) {
       nodes.push(text.slice(lastIndex, match.index));
     }
     const token = match[0];
+    const key = `${keyPrefix}-${tokenIdx++}`;
+    // Emphasis can contain inline code (and vice versa for bold/italic), so render nested content.
     if (token.startsWith('**')) {
-      nodes.push(<strong key={`${keyPrefix}-b-${tokenIdx++}`}>{token.slice(2, -2)}</strong>);
+      nodes.push(<strong key={`${key}-b`}>{renderInline(token.slice(2, -2), `${key}-b`)}</strong>);
     } else if (token.startsWith('`')) {
-      nodes.push(<code key={`${keyPrefix}-c-${tokenIdx++}`}>{token.slice(1, -1)}</code>);
+      nodes.push(<code key={`${key}-c`}>{token.slice(1, -1)}</code>);
     } else {
-      nodes.push(<em key={`${keyPrefix}-i-${tokenIdx++}`}>{token.slice(1, -1)}</em>);
+      nodes.push(<em key={`${key}-i`}>{renderInline(token.slice(1, -1), `${key}-i`)}</em>);
     }
     lastIndex = tokenRegex.lastIndex;
   }
@@ -32,17 +34,26 @@ function renderInline(text, keyPrefix) {
 const HEADING_TAGS = { 1: 'h2', 2: 'h2', 3: 'h3', 4: 'h4', 5: 'h5', 6: 'h6' };
 
 function splitTableRow(line) {
-  return line
-    .replace(/^\|/, '')
-    .replace(/\|$/, '')
-    .split('|')
-    .map((cell) => cell.trim());
+  const inner = line.replace(/^\|/, '').replace(/(?<!\\)\|$/, '');
+  // Split only on unescaped pipes; `\|` is a literal pipe inside a cell.
+  return inner.split(/(?<!\\)\|/).map((cell) => cell.replace(/\\\|/g, '|').trim());
+}
+
+// Georgian (Mkhedruli) letters; used to tag summaries written in the other UI language.
+const GEORGIAN_RE = /[\u10A0-\u10FF]/g;
+const LATIN_RE = /[A-Za-z]/g;
+
+function detectContentLang(text) {
+  const ka = (text.match(GEORGIAN_RE) || []).length;
+  const en = (text.match(LATIN_RE) || []).length;
+  if (ka === 0 && en === 0) return undefined;
+  return ka >= en ? 'ka' : 'en';
 }
 
 const isTableRow = (line) => line.startsWith('|') && line.endsWith('|') && line.length > 1;
 const isTableSeparator = (line) => /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(line);
 
-export default function MarkdownSummary({ content }) {
+export default function MarkdownSummary({ content, lang }) {
   if (!content || typeof content !== 'string') return null;
 
   const lines = content.split(/\r?\n/).map((l) => l.trim());
@@ -155,5 +166,13 @@ export default function MarkdownSummary({ content }) {
 
   flushAll('end');
 
-  return <div className="assistant-reply md-summary">{blocks}</div>;
+  const contentLang = detectContentLang(content);
+  return (
+    <div
+      className="assistant-reply md-summary"
+      lang={contentLang && contentLang !== lang ? contentLang : undefined}
+    >
+      {blocks}
+    </div>
+  );
 }

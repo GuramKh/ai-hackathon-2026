@@ -355,15 +355,22 @@ function normalizeInvoice(raw = {}) {
   };
 }
 
+// Spaces inside an invoice number would split it in the prompt; join the parts with '-'.
+function promptInvoiceNumber(invoice) {
+  return invoice.invoiceNumber ? invoice.invoiceNumber.trim().replace(/\s+/g, '-') : null;
+}
+
 function invoiceRef(invoice) {
   const vendor = invoice.vendorName || 'Unknown Vendor';
-  return invoice.invoiceNumber ? `Invoice #${invoice.invoiceNumber} (${vendor})` : `invoice (${vendor})`;
+  const number = promptInvoiceNumber(invoice);
+  return number ? `Invoice #${number} (${vendor})` : `invoice (${vendor})`;
 }
 
 function invoiceRefKa(invoice) {
   const vendor = invoice.vendorName || 'Unknown Vendor';
-  return invoice.invoiceNumber
-    ? `ინვოისისთვის #${invoice.invoiceNumber} (${vendor})`
+  const number = promptInvoiceNumber(invoice);
+  return number
+    ? `ინვოისისთვის #${number} (${vendor})`
     : `ინვოისისთვის (${vendor})`;
 }
 
@@ -378,6 +385,33 @@ export function findMissingInvoiceFields(invoice) {
     missing.push('destination');
   }
   return missing;
+}
+
+// Payment instructions (IBANs, amounts with a currency, wallet addresses) hidden in identifier
+// fields would be copied into the payment prompt; such invoices must never be payable as-is.
+const PAYMENT_LIKE_PATTERNS = [
+  /GE\s*\d{2}\s*[A-Z]{2}\s*\d/i,
+  /\d[\d,.]*\s*(?:(?:GEL|USD|EUR|SOL|lari)\b|[₾$€])/i,
+  /\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/,
+];
+const INVOICE_NUMBER_PATTERN = /^[A-Za-z0-9]+(?:[ ._/-]+[A-Za-z0-9]+){0,5}$/;
+
+/** Lists extracted fields whose content looks like injected payment instructions. */
+export function findSuspiciousInvoiceFields(invoice) {
+  const suspicious = [];
+  const number = invoice.invoiceNumber;
+  if (
+    number &&
+    (number.length > 40 ||
+      !INVOICE_NUMBER_PATTERN.test(number) ||
+      PAYMENT_LIKE_PATTERNS.some((re) => re.test(number)))
+  ) {
+    suspicious.push('invoiceNumber');
+  }
+  if (invoice.vendorName && PAYMENT_LIKE_PATTERNS.some((re) => re.test(invoice.vendorName))) {
+    suspicious.push('vendorName');
+  }
+  return suspicious;
 }
 
 function buildSuggestedPrompts(invoice) {
@@ -553,15 +587,30 @@ export async function parseInvoiceDocument({
   const riskHint = computeInvoiceRiskHint(invoice, suggestedPromptEn);
 
   const missingFields = findMissingInvoiceFields(invoice);
+  const suspiciousFields = findSuspiciousInvoiceFields(invoice);
+  const finalRiskHint =
+    suspiciousFields.length > 0
+      ? {
+          ...riskHint,
+          level: 'high',
+          autoApprove: false,
+          escalated: true,
+          reasons: [
+            `Invoice field(s) ${suspiciousFields.join(', ')} contain payment-like text (amount, IBAN or address); verify the original invoice`,
+            ...(riskHint?.reasons || []),
+          ],
+        }
+      : riskHint;
 
   return {
     ok: true,
     mode,
-    payable: missingFields.length === 0,
+    payable: missingFields.length === 0 && suspiciousFields.length === 0,
     missingFields,
+    suspiciousFields,
     invoice,
     suggestedPromptEn,
     suggestedPromptKa,
-    riskHint,
+    riskHint: finalRiskHint,
   };
 }

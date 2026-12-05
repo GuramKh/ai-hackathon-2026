@@ -178,21 +178,25 @@ export async function callGemini({ messages, tools, systemPrompt, apiKey, model,
       const parts = [];
       if (msg.content) parts.push({ text: msg.content });
       for (const tc of msg.toolCalls || []) {
-        parts.push({ functionCall: { name: tc.name, args: tc.args } });
+        parts.push({
+          functionCall: { name: tc.name, args: tc.args },
+          ...(tc.thoughtSignature ? { thoughtSignature: tc.thoughtSignature } : {}),
+        });
       }
       contents.push({ role: 'model', parts });
     } else if (msg.role === 'tool') {
-      contents.push({
-        role: 'user',
-        parts: [
-          {
-            functionResponse: {
-              name: msg.toolName,
-              response: { result: msg.content },
-            },
-          },
-        ],
-      });
+      const fnResponsePart = {
+        functionResponse: {
+          name: msg.toolName,
+          response: { result: msg.content },
+        },
+      };
+      const prev = contents[contents.length - 1];
+      if (prev?.role === 'user' && prev.parts.every((p) => p.functionResponse)) {
+        prev.parts.push(fnResponsePart);
+      } else {
+        contents.push({ role: 'user', parts: [fnResponsePart] });
+      }
     }
   }
 
@@ -222,17 +226,24 @@ export async function callGemini({ messages, tools, systemPrompt, apiKey, model,
   const data = JSON.parse(text);
   const parts = data.candidates?.[0]?.content?.parts || [];
   const fnCalls = parts.filter((p) => p.functionCall);
-  const textContent = parts.filter((p) => p.text).map((p) => p.text).join('\n');
+  const textContent = parts
+    .filter((p) => p.text && p.thought !== true)
+    .map((p) => p.text)
+    .join('\n');
 
   if (fnCalls.length > 0) {
     return {
       type: 'tool_calls',
       plan: textContent || 'Executing treasury tools.',
-      toolCalls: fnCalls.map((p, idx) => ({
-        id: `gemini-tc-${Date.now()}-${idx}`,
-        name: p.functionCall.name,
-        args: p.functionCall.args || {},
-      })),
+      toolCalls: fnCalls.map((p, idx) => {
+        const thoughtSignature = p.thoughtSignature ?? p.thought_signature;
+        return {
+          id: `gemini-tc-${Date.now()}-${idx}`,
+          name: p.functionCall.name,
+          args: p.functionCall.args || {},
+          ...(thoughtSignature ? { thoughtSignature } : {}),
+        };
+      }),
     };
   }
 

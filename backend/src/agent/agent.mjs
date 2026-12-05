@@ -28,6 +28,7 @@ const SYSTEM_PROMPT = [
   'Always inspect balances or statuses before initiating payments.',
   'Use get_commercial_exchange_rates, get_official_exchange_rates, and convert_currency when comparing TBC commercial buy/sell spreads against NBG official rates, converting currencies, or computing consolidated GEL net worth.',
   'Use get_solana_treasury_balance, verify_solana_transaction, and execute_solana_devnet_payout for cross-border contractor settlements on Solana Devnet (never mainnet).',
+  'Verified sandbox/demo directory (use when the user does not specify custom IDs): Primary TBC operating IBAN is GE48TB7873440574631292 (GEL, USD, EUR); default test Solana Devnet contractor address is 4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU.',
   'Never fabricate account numbers, balances, exchange rates, transfer IDs, or Solana signatures; rely strictly on tool results.',
   'Respond in the same language as the user (Georgian or English) with concise, actionable financial summaries.',
 ].join(' ');
@@ -304,7 +305,7 @@ export class FinPilotAgent {
     const systemPrompt =
       effectiveLang === 'ka'
         ? `${SYSTEM_PROMPT} Always respond in Georgian (ქართული ენა).`
-        : SYSTEM_PROMPT;
+        : `${SYSTEM_PROMPT} Always respond in English.`;
 
     try {
       for (let step = 1; step <= this.#maxSteps; step++) {

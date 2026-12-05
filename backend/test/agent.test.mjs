@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import { createFinPilotAgent } from '../src/agent/agent.mjs';
 import { createLlmProvider, resolveLlmProvider } from '../src/agent/llm-provider.mjs';
+import { callGemini } from '../src/agent/providers/external.mjs';
 import { createTbcBisService } from '../src/integrations/tbc/bis.mjs';
 import { createTbcClient } from '../src/integrations/tbc/client.mjs';
 import { createDemoStore } from '../src/integrations/tbc/demo-fixtures.mjs';
@@ -208,4 +209,100 @@ test('Hard pre-validation blocks invalid mutating tool calls before creating an 
   assert.equal(run.status, 'failed');
   assert.equal(run.pendingApproval, null);
   assert.ok(run.trace.some((e) => e.type === 'error' && e.code === 'TBC_VALIDATION_ERROR'));
+});
+
+test('callGemini round-trips thoughtSignature, merges consecutive tool responses, and filters thought text', async () => {
+  const capturedBodies = [];
+  let callIndex = 0;
+
+  const mockFetch = async (_url, options) => {
+    capturedBodies.push(JSON.parse(options.body));
+    callIndex += 1;
+    if (callIndex === 1) {
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                role: 'model',
+                parts: [
+                  { text: 'internal chain of thought', thought: true },
+                  { text: 'Checking balances.' },
+                  {
+                    functionCall: { name: 'get_account_balance', args: { currency: 'GEL' } },
+                    thoughtSignature: 'sig-gel-1',
+                  },
+                  {
+                    functionCall: { name: 'get_solana_treasury_balance', args: {} },
+                    thought_signature: 'sig-sol-2',
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+
+    return new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              role: 'model',
+              parts: [
+                { text: 'secret reasoning should not leak', thought: true },
+                { text: 'Final CFO summary: all balances healthy.' },
+              ],
+            },
+          },
+        ],
+      }),
+      { status: 200 },
+    );
+  };
+
+  const turn1 = await callGemini({
+    messages: [{ role: 'user', content: 'Check balances' }],
+    tools: [],
+    systemPrompt: 'You are FinPilot.',
+    apiKey: 'test-key',
+    model: 'gemini-3.5-flash-lite',
+    fetchImpl: mockFetch,
+  });
+
+  assert.equal(turn1.type, 'tool_calls');
+  assert.equal(turn1.plan, 'Checking balances.');
+  assert.equal(turn1.toolCalls.length, 2);
+  assert.equal(turn1.toolCalls[0].thoughtSignature, 'sig-gel-1');
+  assert.equal(turn1.toolCalls[1].thoughtSignature, 'sig-sol-2');
+
+  const turn2 = await callGemini({
+    messages: [
+      { role: 'user', content: 'Check balances' },
+      { role: 'assistant', content: turn1.plan, toolCalls: turn1.toolCalls },
+      { role: 'tool', toolName: 'get_account_balance', content: { balance: 1000 } },
+      { role: 'tool', toolName: 'get_solana_treasury_balance', content: { sol: 2.5 } },
+    ],
+    tools: [],
+    systemPrompt: 'You are FinPilot.',
+    apiKey: 'test-key',
+    model: 'gemini-3.5-flash-lite',
+    fetchImpl: mockFetch,
+  });
+
+  assert.equal(turn2.type, 'final');
+  assert.equal(turn2.content, 'Final CFO summary: all balances healthy.');
+  assert.ok(!turn2.content.includes('secret reasoning'));
+
+  const secondContents = capturedBodies[1].contents;
+  assert.equal(secondContents.length, 3); // user -> model -> merged user(functionResponse x2)
+  assert.equal(secondContents[1].role, 'model');
+  assert.equal(secondContents[1].parts[1].thoughtSignature, 'sig-gel-1');
+  assert.equal(secondContents[1].parts[2].thoughtSignature, 'sig-sol-2');
+  assert.equal(secondContents[2].role, 'user');
+  assert.equal(secondContents[2].parts.length, 2);
+  assert.equal(secondContents[2].parts[0].functionResponse.name, 'get_account_balance');
+  assert.equal(secondContents[2].parts[1].functionResponse.name, 'get_solana_treasury_balance');
 });

@@ -83,7 +83,7 @@ export const COPY = {
       {
         id: 'solana-payout',
         label: 'Pay contractor 0.01 SOL (Solana Devnet)',
-        prompt: 'Pay contractor 0.01 SOL (Solana Devnet)',
+        prompt: 'Pay contractor 0.01 SOL to 4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU (Solana Devnet)',
       },
       {
         id: 'solana-guardrail',
@@ -226,7 +226,7 @@ export const COPY = {
       {
         id: 'solana-payout',
         label: 'გადაუხადე კონტრაქტორს 0.01 SOL (Solana Devnet)',
-        prompt: 'გადაუხადე კონტრაქტორს 0.01 SOL (Solana Devnet)',
+        prompt: 'გადაუხადე კონტრაქტორს 0.01 SOL მისამართზე 4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU (Solana Devnet)',
       },
       {
         id: 'solana-guardrail',

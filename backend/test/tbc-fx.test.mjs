@@ -201,6 +201,34 @@ test('TbcFxService fills currencies missing from a live response with demo rates
   assert.equal(combineFxModes('demo', 'demo'), 'demo');
 });
 
+test('TbcFxService fills NBG currencies missing from the /nbg list via /nbg/convert', async () => {
+  const fx = createTbcFxService({
+    baseUrl: 'https://test-api.tbcbank.ge',
+    apiKey: 'sample-key',
+    mode: 'live',
+    ttlMs: 0,
+    fetchImpl: async (url) => {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname === '/v1/exchange-rates/nbg') {
+        return new Response(JSON.stringify([{ currency: 'BRL', value: 0.7 }]), { status: 200 });
+      }
+      if (pathname === '/v1/exchange-rates/nbg/convert') {
+        const rates = { USD: 2.97, EUR: 3.26 };
+        const from = searchParams.get('from');
+        return new Response(JSON.stringify({ from, to: 'GEL', amount: 1, value: rates[from] }), { status: 200 });
+      }
+      return new Response('Not Found', { status: 404 });
+    },
+  });
+
+  const official = await fx.getOfficialRates({ currencies: ['USD', 'EUR'] });
+  assert.equal(official.mode, 'live');
+  assert.deepEqual(official.data, [
+    { currency: 'USD', value: 2.97, source: 'live' },
+    { currency: 'EUR', value: 3.26, source: 'live' },
+  ]);
+});
+
 test('FX tools register as read-only (requiresApproval: false) and execute conversions', async () => {
   const bis = createTbcBisService({
     client: createTbcClient({ mode: 'demo' }),

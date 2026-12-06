@@ -398,10 +398,22 @@ export class TbcFxService {
     const live = await this.#tryFetchJson('/v1/exchange-rates/nbg', query);
     let result;
     if (live.ok) {
-      const { rows, mode } = mergeWithDemo(
-        normalizeOfficialResponse(live.data, normalized),
-        buildDemoOfficialRates(normalized),
+      const liveRows = normalizeOfficialResponse(live.data, normalized).filter((r) =>
+        normalized.includes(r.currency) && Number.isFinite(r.value) && r.value > 0,
       );
+      // The /nbg list sometimes omits requested currencies; /nbg/convert still has them (latest rates only).
+      if (!cleanDate) {
+        const missing = normalized.filter((ccy) => ccy !== 'GEL' && !liveRows.some((r) => r.currency === ccy));
+        const converted = await Promise.all(
+          missing.map(async (ccy) => {
+            const res = await this.#tryFetchJson('/v1/exchange-rates/nbg/convert', { amount: 1, from: ccy, to: 'GEL' });
+            const value = Number(res.ok ? res.data?.value : NaN);
+            return Number.isFinite(value) && value > 0 ? { currency: ccy, value } : null;
+          }),
+        );
+        liveRows.push(...converted.filter(Boolean));
+      }
+      const { rows, mode } = mergeWithDemo(liveRows, buildDemoOfficialRates(normalized));
       if (mode !== 'live') this.#warnPartial('nbg', rows);
       result = { mode, data: rows };
     } else {

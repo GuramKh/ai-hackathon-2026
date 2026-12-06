@@ -257,9 +257,9 @@ export function createServer({
         const rawCurrencies = url.searchParams.get('currencies') || url.searchParams.get('currency');
         const currencies = rawCurrencies
           ? rawCurrencies
-              .split(',')
-              .map((c) => c.trim())
-              .filter(Boolean)
+            .split(',')
+            .map((c) => c.trim())
+            .filter(Boolean)
           : ['USD', 'EUR'];
         const date = url.searchParams.get('date') || undefined;
         const [commercialRes, officialRes] = await Promise.all([
@@ -602,11 +602,11 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const server = createServer({ bisService, solanaClient, guard });
   // Status poller: turns rail status changes into signed callbacks.
   const pollMs = Number(process.env.PAYMENT_POLL_MS) || 15000;
-  setInterval(() => guard.reconcile().catch(() => {}), pollMs).unref();
-  server.listen(port, () => {
+  setInterval(() => guard.reconcile().catch(() => { }), pollMs).unref();
+  server.listen(port, '0.0.0.0', () => {
     const { bisService, llmProvider } = server.finPilot;
     console.log(
-      `FinPilot API server listening on http://localhost:${port} (tbcMode=${bisService.getMode()}, llmProvider=${llmProvider.provider})`,
+      `FinPilot API server listening on 0.0.0.0:${port} (tbcMode=${bisService.getMode()}, llmProvider=${llmProvider.provider})`,
     );
   });
 }

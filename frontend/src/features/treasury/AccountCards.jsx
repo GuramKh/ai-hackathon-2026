@@ -49,6 +49,9 @@ export default function AccountCards({
 
   const { accountNumber, balances = {}, riskAlerts = [], recentMovements = [], fx } = overview;
   const fxMode = (fx?.fxMode || 'demo').toUpperCase();
+  const fxSourcesTitle = fx?.fxSources
+    ? t.fxSourcesTitle(fx.fxSources.commercial || 'demo', fx.fxSources.official || 'demo')
+    : undefined;
   const consolidated = fx?.consolidatedGel;
   const spreadSummary = Array.isArray(fx?.spreadSummary) ? fx.spreadSummary : [];
 
@@ -109,7 +112,10 @@ export default function AccountCards({
         <div className="fx-strip" aria-label={t.fxStripTitle}>
           <div className="fx-strip-header">
             <span className="fx-strip-title">{t.fxStripTitle}</span>
-            <span className={`status-pill ${fxMode === 'LIVE' ? 'pill-live' : 'pill-demo'}`}>
+            <span
+              className={`status-pill ${fxMode === 'LIVE' ? 'pill-live' : fxMode === 'PARTIAL' ? 'pill-partial' : 'pill-demo'}`}
+              title={fxSourcesTitle}
+            >
               <span className="dot" />
               {t.fxModeLabel}: {fxMode}
             </span>

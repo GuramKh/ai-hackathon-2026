@@ -306,7 +306,7 @@ curl -s http://localhost:3001/mcp -H "Content-Type: application/json" \
 | Solana payouts | ✅ **Real** (devnet only) | Signed with Ed25519 and broadcast to `api.devnet.solana.com`; mainnet is blocked |
 | MCP server | ✅ **Real** | Spec-compliant JSON-RPC; works with real MCP clients |
 | Mandates, guard, firewall, audit chain | ✅ **Real** (our code) | Fully implemented and enforced, not stubs |
-| TBC / NBG FX rates | ⚠️ **Mock fallback** | The live call needs a separate `TBC_FX_API_KEY` subscription. Without it the TBC FX API returns 401 → deterministic demo rates (`fxMode:"demo"`, with a warning in the server log) |
+| TBC commercial / NBG official FX rates | ✅ **Real** (TBC **test API**) | `test-api.tbcbank.ge/v1/exchange-rates` with the `apikey` header (`TBC_FX_API_KEY`). The BIS client ID is not subscribed to Exchange Rates (401), so we use the public sample key from the [TBC Exchange Rates docs](https://developers.tbcbank.ge/docs/exchangerates-get-commercial-rates). Any currency the test API leaves out is filled with demo rates and tagged `source:"demo"`. `fxMode` is `live`, `partial` or `demo` (hover the FX pill to see per-endpoint sources) |
 | Merchant refund API | 🧪 **Mock** (sandbox) | There is no public refund API for bank transfers, so `payments.mjs` simulates the counterparty: supplier refunds succeed, tax and payroll are denied |
 | Bank rejection callbacks | 🧪 **Simulated** | The TBC sandbox does not push webhooks. We poll the real status *and* accept HMAC-signed callbacks; *Simulate rejection* generates one |
 | Mandate / payment / approval storage | 🧪 **In-memory** | Reset on restart. The audit log persists to JSONL |
@@ -372,7 +372,7 @@ Without any keys everything runs in demo mode (demo bank fixtures, demo agent, S
 | `TBC_MODE` | `auto` \| `live` \| `demo` | `auto` (demo if keys are missing) |
 | `TBC_CLIENT_ID` / `TBC_CLIENT_SECRET` | TBC sandbox OAuth credentials | — |
 | `TBC_BASE_URL`, `TBC_SCOPES` | Override the sandbox URL and scopes | sandbox defaults |
-| `TBC_FX_API_KEY`, `TBC_FX_MODE` | TBC Exchange Rates API key / mode | demo rates if unavailable |
+| `TBC_FX_API_KEY`, `TBC_FX_MODE` | TBC Exchange Rates `apikey` (an app subscribed to Exchange Rates, or the public sample key from the docs) / mode | falls back to `TBC_CLIENT_ID`, then demo rates |
 | `LLM_PROVIDER` | `gemini` \| `openai` \| `anthropic` \| `demo` | auto by available key |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | Gemini key and model | `gemini-3.5-flash-lite` |
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | Alternative LLMs | — |
@@ -402,7 +402,7 @@ Open **http://localhost:5173**. Use the EN / KA toggle at the top to switch lang
 ### 3. Tests & build
 
 ```bash
-cd backend && npm test        # 83 tests (node --test)
+cd backend && npm test        # 84 tests (node --test)
 cd frontend && npm run build  # Vite production build
 ```
 
@@ -432,7 +432,7 @@ cd frontend && npm run build  # Vite production build
 | `GET /api/health` | Modes (`tbcMode`, `fxMode`, `solanaMode`, `llmProvider`) |
 | `GET /api/tools` | Base tool registry (17) |
 | `GET /api/accounts/overview` | Balances, consolidated GEL position, alerts |
-| `GET /api/fx/rates` | Commercial and NBG rates, spreads |
+| `GET /api/fx/rates` | Commercial and NBG rates, spreads, `fxMode` + per-endpoint `fxSources` |
 | `GET /api/solana/overview`, `POST /api/solana/airdrop` | Devnet treasury |
 | `POST /api/invoices/parse` | Invoice extraction, risk hint, `injection` report |
 | `GET /api/invoices/payment-status?invoiceNumber=` | Duplicate-payment check |
@@ -453,7 +453,7 @@ cd frontend && npm run build  # Vite production build
 
 ## 15. Tests
 
-`cd backend && npm test` runs **83** `node --test` tests covering:
+`cd backend && npm test` runs **84** `node --test` tests covering:
 - the TBC OAuth client, BIS and validators
 - the FX service and risk policy
 - the agent loop, HITL and bilingual demo scenarios

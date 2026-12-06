@@ -6,7 +6,7 @@
 
 import { isValidSolanaAddress } from '../../integrations/solana/base58.mjs';
 import { DEMO_ACCOUNTS } from '../../integrations/tbc/demo-fixtures.mjs';
-import { computeConsolidatedGel, computeSpreadSummary } from '../../integrations/tbc/fx.mjs';
+import { combineFxModes, computeConsolidatedGel, computeSpreadSummary } from '../../integrations/tbc/fx.mjs';
 
 // Valid 32-byte Base58 Solana Devnet contractor demo recipient address
 export const DEFAULT_SOLANA_CONTRACTOR_ADDRESS = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
@@ -566,10 +566,7 @@ function handleDemoFxIntent({ ka, toolResults }) {
 
   const commercialData = commercialResult.content?.data;
   const officialData = officialResult.content?.data;
-  const fxMode =
-    commercialResult.content?.mode === 'live' || officialResult.content?.mode === 'live'
-      ? 'LIVE'
-      : 'DEMO';
+  const fxMode = combineFxModes(commercialResult.content?.mode, officialResult.content?.mode).toUpperCase();
 
   const spreads = computeSpreadSummary(commercialData, officialData);
   const consolidated = computeConsolidatedGel(balancesByCcy, commercialData, officialData);

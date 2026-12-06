@@ -23,6 +23,7 @@ import { DEMO_ACCOUNTS } from '../integrations/tbc/demo-fixtures.mjs';
 import {
   computeConsolidatedGel,
   computeSpreadSummary,
+  combineFxModes,
   createTbcFxService,
 } from '../integrations/tbc/fx.mjs';
 
@@ -90,8 +91,7 @@ export async function buildAccountsOverview(
     computeRiskAlertsFromBalance(bal, { lang }),
   );
 
-  const fxMode =
-    commercialRes.mode === 'live' || officialRes.mode === 'live' ? 'live' : 'demo';
+  const fxMode = combineFxModes(commercialRes.mode, officialRes.mode);
   const spreadSummary = computeSpreadSummary(commercialRes.data, officialRes.data);
   const consolidatedGel = computeConsolidatedGel(balances, commercialRes.data, officialRes.data);
 
@@ -107,6 +107,7 @@ export async function buildAccountsOverview(
     riskAlerts,
     fx: {
       fxMode,
+      fxSources: { commercial: commercialRes.mode, official: officialRes.mode },
       commercialRates: commercialRes.data,
       officialRates: officialRes.data,
       spreadSummary,
@@ -265,11 +266,11 @@ export function createServer({
           resolvedFx.getCommercialRates({ currencies }),
           resolvedFx.getOfficialRates({ currencies, date }),
         ]);
-        const fxMode =
-          commercialRes.mode === 'live' || officialRes.mode === 'live' ? 'live' : 'demo';
+        const fxMode = combineFxModes(commercialRes.mode, officialRes.mode);
         const spreadSummary = computeSpreadSummary(commercialRes.data, officialRes.data);
         return sendJson(res, 200, {
           fxMode,
+          fxSources: { commercial: commercialRes.mode, official: officialRes.mode },
           commercial: commercialRes.data,
           official: officialRes.data,
           spreadSummary,

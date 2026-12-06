@@ -120,6 +120,8 @@ function MandateTab({ c, lang, mandates, onChanged }) {
       await onChanged();
     } catch (err) {
       setError(err.message);
+      // The mandate may no longer exist (e.g. backend restarted; mandates are in-memory), so resync.
+      await onChanged().catch(() => {});
     } finally {
       setBusy(false);
     }

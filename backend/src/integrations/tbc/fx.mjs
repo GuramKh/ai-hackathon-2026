@@ -60,6 +60,29 @@ function normalizeCurrencies(currencies) {
   return result;
 }
 
+/**
+ * Fill requested currencies the live API did not return (e.g. the TBC test environment
+ * returns an empty commercial list) with demo values, tagging every row with its source.
+ * Mode is 'live' when everything came from TBC, 'partial' when mixed, 'demo' when nothing did.
+ */
+function mergeWithDemo(liveRows, demoRows) {
+  const liveByCcy = new Map(
+    liveRows
+      .filter((row) => row.currency && Object.entries(row).every(([k, v]) => k === 'currency' || Number.isFinite(v)))
+      .map((row) => [row.currency, row]),
+  );
+  const requested = demoRows.map((row) => row.currency);
+  const merged = demoRows.map((row) =>
+    liveByCcy.has(row.currency) ? { ...liveByCcy.get(row.currency), source: 'live' } : { ...row, source: 'demo' },
+  );
+  for (const [ccy, row] of liveByCcy) {
+    if (!requested.includes(ccy)) merged.push({ ...row, source: 'live' });
+  }
+  const liveCount = merged.filter((row) => row.source === 'live').length;
+  const mode = liveCount === 0 ? 'demo' : merged.every((row) => row.source === 'live') ? 'live' : 'partial';
+  return { rows: merged, mode };
+}
+
 function validateAmount(amount) {
   const num = Number(amount);
   if (!Number.isFinite(num) || num <= 0) {
@@ -341,9 +364,16 @@ export class TbcFxService {
 
     const query = { currency: normalized.join(',') };
     const live = await this.#tryFetchJson('/v1/exchange-rates/commercial', query);
-    const result = live.ok
-      ? { mode: 'live', data: normalizeCommercialResponse(live.data, normalized) }
-      : { mode: 'demo', data: buildDemoCommercialRates(normalized) };
+    let result;
+    if (live.ok) {
+      const liveData = normalizeCommercialResponse(live.data, normalized);
+      const demo = buildDemoCommercialRates(normalized);
+      const { rows, mode } = mergeWithDemo(liveData.commercialRatesList, demo.commercialRatesList);
+      if (mode !== 'live') this.#warnPartial('commercial', rows);
+      result = { mode, data: { base: liveData.base, commercialRatesList: rows } };
+    } else {
+      result = { mode: 'demo', data: buildDemoCommercialRates(normalized) };
+    }
 
     this.#setCached(cacheKey, result);
     return result;
@@ -366,9 +396,17 @@ export class TbcFxService {
     if (cleanDate) query.date = cleanDate;
 
     const live = await this.#tryFetchJson('/v1/exchange-rates/nbg', query);
-    const result = live.ok
-      ? { mode: 'live', data: normalizeOfficialResponse(live.data, normalized) }
-      : { mode: 'demo', data: buildDemoOfficialRates(normalized) };
+    let result;
+    if (live.ok) {
+      const { rows, mode } = mergeWithDemo(
+        normalizeOfficialResponse(live.data, normalized),
+        buildDemoOfficialRates(normalized),
+      );
+      if (mode !== 'live') this.#warnPartial('nbg', rows);
+      result = { mode, data: rows };
+    } else {
+      result = { mode: 'demo', data: buildDemoOfficialRates(normalized) };
+    }
 
     this.#setCached(cacheKey, result);
     return result;
@@ -477,6 +515,14 @@ export class TbcFxService {
     });
   }
 
+  #warnPartial(endpoint, rows) {
+    const missing = rows.filter((row) => row.source === 'demo').map((row) => row.currency);
+    const key = `${endpoint}:${missing.join(',')}`;
+    if (TbcFxService.warnedPartial.has(key)) return;
+    TbcFxService.warnedPartial.add(key);
+    console.warn(`[FinPilot] TBC Exchange Rates /${endpoint} returned no rates for ${missing.join(', ')}; using demo values for them.`);
+  }
+
   async #tryFetchJson(path, query) {
     const bases = [this.#baseUrl];
     if (this.#fallbackBaseUrl && this.#fallbackBaseUrl !== this.#baseUrl) {
@@ -528,6 +574,14 @@ export class TbcFxService {
 }
 
 TbcFxService.warnedFallback = false;
+TbcFxService.warnedPartial = new Set();
+
+/** Overall FX mode for a commercial + official pair: live, partial or demo. */
+export function combineFxModes(...modes) {
+  if (modes.every((m) => m === 'live')) return 'live';
+  if (modes.some((m) => m === 'live' || m === 'partial')) return 'partial';
+  return 'demo';
+}
 
 export function createTbcFxService(options = {}) {
   return new TbcFxService(options);

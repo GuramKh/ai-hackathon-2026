@@ -128,6 +128,14 @@ code {
   background: var(--cyan);
 }
 
+.pill-partial {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fcd34d;
+}
+.pill-partial .dot {
+  background: #f59e0b;
+}
+
 .pill-llm {
   color: #cbd5e1;
 }

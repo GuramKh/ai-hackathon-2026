@@ -9,6 +9,7 @@ import { createTbcBisService } from '../src/integrations/tbc/bis.mjs';
 import { createTbcClient } from '../src/integrations/tbc/client.mjs';
 import { createDemoStore } from '../src/integrations/tbc/demo-fixtures.mjs';
 import {
+  combineFxModes,
   computeConsolidatedGel,
   computeSpreadSummary,
   createTbcFxService,
@@ -165,6 +166,39 @@ test('TbcFxService falls back to fallbackBaseUrl when configured, and to demo ra
   const demoOnNetErr = await fxNetworkErr.convertOfficial({ amount: 100, from: 'USD', to: 'GEL' });
   assert.equal(demoOnNetErr.mode, 'demo');
   assert.equal(demoOnNetErr.data.value, 273.5);
+});
+
+test('TbcFxService fills currencies missing from a live response with demo rates (TBC test env returns an empty commercial list)', async () => {
+  const fx = createTbcFxService({
+    baseUrl: 'https://test-api.tbcbank.ge',
+    apiKey: 'sample-key',
+    mode: 'live',
+    ttlMs: 0,
+    fetchImpl: async (url) => {
+      const { pathname } = new URL(url);
+      if (pathname === '/v1/exchange-rates/commercial') {
+        return new Response(JSON.stringify({ base: 'GEL', commercialRatesList: [] }), { status: 200 });
+      }
+      if (pathname === '/v1/exchange-rates/nbg') {
+        return new Response(JSON.stringify([{ currency: 'USD', value: 2.965 }]), { status: 200 });
+      }
+      return new Response('Not Found', { status: 404 });
+    },
+  });
+
+  const commercial = await fx.getCommercialRates({ currencies: ['USD', 'EUR'] });
+  assert.equal(commercial.mode, 'demo');
+  assert.deepEqual(commercial.data.commercialRatesList.map((r) => [r.currency, r.source]), [['USD', 'demo'], ['EUR', 'demo']]);
+  assert.ok(commercial.data.commercialRatesList.every((r) => r.buy > 0 && r.sell > r.buy));
+
+  const official = await fx.getOfficialRates({ currencies: ['USD', 'EUR'] });
+  assert.equal(official.mode, 'partial');
+  assert.deepEqual(official.data.find((r) => r.currency === 'USD'), { currency: 'USD', value: 2.965, source: 'live' });
+  assert.equal(official.data.find((r) => r.currency === 'EUR').source, 'demo');
+
+  assert.equal(combineFxModes(commercial.mode, official.mode), 'partial');
+  assert.equal(combineFxModes('live', 'live'), 'live');
+  assert.equal(combineFxModes('demo', 'demo'), 'demo');
 });
 
 test('FX tools register as read-only (requiresApproval: false) and execute conversions', async () => {

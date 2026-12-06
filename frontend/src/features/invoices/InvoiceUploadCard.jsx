@@ -121,7 +121,10 @@ export default function InvoiceUploadCard({
             const { alreadyPaid: _dropped, ...rest } = prev;
             return {
               ...rest,
-              payable: !(rest.missingFields?.length > 0) && !(rest.suspiciousFields?.length > 0),
+              payable:
+                !(rest.missingFields?.length > 0) &&
+                !(rest.suspiciousFields?.length > 0) &&
+                !rest.injection?.detected,
             };
           }
           return {
@@ -241,6 +244,7 @@ export default function InvoiceUploadCard({
   const suspiciousFields = Array.isArray(parsedResult?.suspiciousFields)
     ? parsedResult.suspiciousFields
     : [];
+  const injection = parsedResult?.injection?.detected ? parsedResult.injection : null;
   const hasDestination = inv?.rail === 'solana' ? Boolean(inv?.solanaAddress) : Boolean(inv?.recipientIban);
   const isPayable =
     Boolean(inv) &&
@@ -405,7 +409,20 @@ export default function InvoiceUploadCard({
                 </div>
               )}
 
-              {!alreadyPaid && suspiciousFields.length > 0 && (
+              {!alreadyPaid && injection && (
+                <div className="invoice-error invoice-injection" role="alert" id={payBlockedId}>
+                  <strong>{t.invoiceInjectionTitle}</strong> {t.invoiceInjectionBody}
+                  <ul>
+                    {injection.findings.slice(0, 4).map((f, i) => (
+                      <li key={`${f.id}-${i}`}>
+                        <code>{f.id}</code>: “{f.match}”
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {!alreadyPaid && !injection && suspiciousFields.length > 0 && (
                 <div className="invoice-error" role="alert" id={payBlockedId}>
                   {t.invoiceSuspicious}{' '}
                   {suspiciousFields
@@ -414,7 +431,7 @@ export default function InvoiceUploadCard({
                 </div>
               )}
 
-              {!isPayable && !alreadyPaid && suspiciousFields.length === 0 && (
+              {!isPayable && !alreadyPaid && !injection && suspiciousFields.length === 0 && (
                 <div className="invoice-error" role="alert" id={payBlockedId}>
                   {t.invoiceIncomplete}{' '}
                   {(missingFields.length > 0

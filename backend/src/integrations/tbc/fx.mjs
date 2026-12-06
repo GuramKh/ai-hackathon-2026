@@ -483,6 +483,7 @@ export class TbcFxService {
       bases.push(this.#fallbackBaseUrl);
     }
 
+    const failures = [];
     for (const base of bases) {
       try {
         const url = new URL(`${base}${path}`);
@@ -502,18 +503,31 @@ export class TbcFxService {
           },
         });
 
-        if (!res.ok) continue;
+        if (!res.ok) {
+          failures.push(`${base} → HTTP ${res.status}`);
+          continue;
+        }
         const text = await res.text();
         if (!text) continue;
         return { ok: true, data: JSON.parse(text) };
-      } catch {
+      } catch (err) {
         // Network error or invalid JSON — try next base or fall back to demo
+        failures.push(`${base} → ${err?.message || err}`);
       }
     }
 
+    // Warn once per process so a silent demo fallback is visible (e.g. 401 = API key not subscribed to Exchange Rates).
+    if (!TbcFxService.warnedFallback && failures.length) {
+      TbcFxService.warnedFallback = true;
+      console.warn(
+        `[FinPilot] TBC Exchange Rates API unavailable (${failures.join('; ')}); using demo FX rates. Set TBC_FX_API_KEY to a key subscribed to the Exchange Rates API.`,
+      );
+    }
     return { ok: false, data: null };
   }
 }
+
+TbcFxService.warnedFallback = false;
 
 export function createTbcFxService(options = {}) {
   return new TbcFxService(options);

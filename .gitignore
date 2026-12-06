@@ -32,3 +32,6 @@ venv/
 Thumbs.db
 .idea/
 *.swp
+
+# Runtime audit log (hash-chained JSONL)
+backend/data/

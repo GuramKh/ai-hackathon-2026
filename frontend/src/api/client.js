@@ -174,3 +174,40 @@ export async function parseInvoice({ fileName, mimeType, base64Data }, { signal 
   }
   return data;
 }
+
+async function requestJson(path, { method = 'GET', body } = {}) {
+  const res = await fetch(apiUrl(path), {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || `${method} ${path} failed (${res.status})`);
+    err.status = res.status;
+    err.code = data.code;
+    throw err;
+  }
+  return data;
+}
+
+// ---- Independent control component: mandates, payments, approvals, audit ----
+export const fetchMandates = () => requestJson('/api/mandates');
+export const createMandate = (mandate) => requestJson('/api/mandates', { method: 'POST', body: mandate });
+export const revokeMandate = (mandateId) =>
+  requestJson(`/api/mandates/${encodeURIComponent(mandateId)}/revoke`, { method: 'POST', body: {} });
+
+export const fetchPayments = () => requestJson('/api/payments');
+export const reconcilePayments = () => requestJson('/api/payments/reconcile', { method: 'POST', body: {} });
+export const requestRefund = (paymentId, { reason, amount }) =>
+  requestJson(`/api/payments/${encodeURIComponent(paymentId)}/refund`, { method: 'POST', body: { reason, amount } });
+export const openDispute = (paymentId, { reason }) =>
+  requestJson(`/api/payments/${encodeURIComponent(paymentId)}/dispute`, { method: 'POST', body: { reason } });
+export const fetchDisputePackage = (paymentId) =>
+  requestJson(`/api/payments/${encodeURIComponent(paymentId)}/dispute-package`);
+export const simulateBankEvent = (paymentId, event) =>
+  requestJson(`/api/payments/${encodeURIComponent(paymentId)}/simulate`, { method: 'POST', body: { event } });
+
+export const fetchApprovals = (status = 'pending') =>
+  requestJson(`/api/agent/approvals?status=${encodeURIComponent(status)}`);
+export const fetchAuditLog = (limit = 100) => requestJson(`/api/audit?limit=${limit}`);

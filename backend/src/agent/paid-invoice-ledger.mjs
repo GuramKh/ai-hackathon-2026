@@ -87,6 +87,14 @@ export class PaidInvoiceLedger {
     for (const key of keys || []) this.#inFlight.delete(key);
   }
 
+  /** Forgets earlier payments (bank rejection or refund) so the invoice can be paid again. */
+  remove(invoiceNumbers) {
+    for (const raw of invoiceNumbers || []) {
+      const key = normalizeInvoiceNumber(raw);
+      if (key) this.#paid.delete(key);
+    }
+  }
+
   record(invoiceNumber, { destination, amount, currency, reference = null, runId = null }) {
     const key = normalizeInvoiceNumber(invoiceNumber);
     if (!key || this.#paid.has(key)) return;

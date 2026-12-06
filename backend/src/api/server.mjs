@@ -5,12 +5,18 @@
  * Run: cd backend && npm start
  */
 
+import crypto from 'node:crypto';
 import http from 'node:http';
-import { pathToFileURL } from 'node:url';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { computeRiskAlertsFromBalance, createFinPilotAgent } from '../agent/agent.mjs';
 import { parseInvoiceDocument } from '../agent/invoice-parser.mjs';
 import { createLlmProvider } from '../agent/llm-provider.mjs';
 import { createTbcTools } from '../agent/tools.mjs';
+import { createAuditLog } from '../control/audit-log.mjs';
+import { createPaymentGuard } from '../control/payment-guard.mjs';
+import { CALLBACK_EVENT_TYPES } from '../control/payments.mjs';
+import { createMcpHandler } from '../mcp/mcp-server.mjs';
 import { createSolanaDevnetClient } from '../integrations/solana/client.mjs';
 import { createTbcBisService } from '../integrations/tbc/bis.mjs';
 import { DEMO_ACCOUNTS } from '../integrations/tbc/demo-fixtures.mjs';
@@ -24,8 +30,10 @@ export const DEFAULT_PORT = 3001;
 
 const CORS_HEADERS = Object.freeze({
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Accept',
+  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers':
+    'Content-Type, Accept, Authorization, Mcp-Session-Id, MCP-Protocol-Version, X-FinPilot-Signature',
+  'Access-Control-Expose-Headers': 'Mcp-Session-Id',
 });
 
 export async function buildAccountsOverview(
@@ -117,7 +125,7 @@ function sendJson(res, statusCode, payload) {
   res.end(body);
 }
 
-async function readJsonBody(req) {
+async function readRawBody(req) {
   const chunks = [];
   let totalBytes = 0;
   const maxBytes = 8 * 1024 * 1024; // 8 MiB
@@ -142,7 +150,11 @@ async function readJsonBody(req) {
     throw err;
   }
 
-  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function readJsonBody(req) {
+  const raw = (await readRawBody(req)).trim();
   if (!raw) return {};
   let parsed;
   try {
@@ -178,6 +190,8 @@ export function createServer({
   llmProvider = createLlmProvider(),
   agent,
   invoiceParser = parseInvoiceDocument,
+  guard,
+  mcpAuthToken = process.env.MCP_AUTH_TOKEN || '',
 } = {}) {
   const resolvedFx =
     fxService ||
@@ -193,7 +207,10 @@ export function createServer({
       solanaClient,
       toolsRegistry: resolvedTools,
       llmProvider,
+      guard: guard || createPaymentGuard({ bisService, solanaClient }),
     });
+  const resolvedGuard = resolvedAgent.guard;
+  const mcp = createMcpHandler({ agent: resolvedAgent });
 
   const server = http.createServer(async (req, res) => {
     const method = req.method || 'GET';
@@ -393,6 +410,152 @@ export function createServer({
         return sendJson(res, 200, result);
       }
 
+      // GET /api/agent/approvals?status=pending (includes approvals requested by MCP clients)
+      if (method === 'GET' && pathname === '/api/agent/approvals') {
+        const status = url.searchParams.get('status') || undefined;
+        return sendJson(res, 200, { approvals: resolvedAgent.listApprovals({ status }) });
+      }
+
+      // ---- Control component: mandates, payments, callbacks, refunds, disputes, audit ----
+      if (pathname === '/api/mandates') {
+        if (method === 'GET') {
+          return sendJson(res, 200, {
+            active: resolvedGuard.mandates.getActive(),
+            mandates: resolvedGuard.mandates.list(),
+          });
+        }
+        if (method === 'POST') {
+          const body = await readJsonBody(req);
+          const mandate = resolvedGuard.mandates.createIntentMandate({ ...body, createdBy: 'cfo' });
+          resolvedGuard.audit('mandate_created', { actor: 'cfo', data: mandate });
+          return sendJson(res, 201, { mandate });
+        }
+      }
+
+      const revokeMatch = pathname.match(/^\/api\/mandates\/([^/]+)\/revoke$/);
+      if (method === 'POST' && revokeMatch) {
+        const mandate = resolvedGuard.mandates.revoke(decodePathId(revokeMatch[1]));
+        resolvedGuard.audit('mandate_revoked', { actor: 'cfo', data: { mandateId: mandate.mandateId } });
+        return sendJson(res, 200, { mandate });
+      }
+
+      if (method === 'GET' && pathname === '/api/payments') {
+        return sendJson(res, 200, { payments: resolvedGuard.payments.list({ status: url.searchParams.get('status') || undefined }) });
+      }
+
+      // Status poller on demand (also runs on a timer in the standalone server).
+      if (method === 'POST' && pathname === '/api/payments/reconcile') {
+        const updated = await resolvedGuard.reconcile();
+        return sendJson(res, 200, { updated });
+      }
+
+      // Webhook: POST /api/payments/callback with X-FinPilot-Signature: sha256=<hmac>
+      if (method === 'POST' && pathname === '/api/payments/callback') {
+        const raw = await readRawBody(req);
+        const result = resolvedGuard.payments.handleCallback(raw, req.headers['x-finpilot-signature']);
+        return sendJson(res, 200, result);
+      }
+
+      const paymentMatch = pathname.match(/^\/api\/payments\/([^/]+)(?:\/(refund|dispute|dispute-package|simulate))?$/);
+      if (paymentMatch) {
+        const paymentId = decodePathId(paymentMatch[1]);
+        const action = paymentMatch[2];
+        if (method === 'GET' && !action) {
+          const payment = resolvedGuard.payments.get(paymentId);
+          if (!payment) return sendJson(res, 404, { error: `Payment "${paymentId}" not found.` });
+          return sendJson(res, 200, { payment });
+        }
+        if (method === 'POST' && action === 'refund') {
+          const body = await readJsonBody(req);
+          const payment = resolvedGuard.payments.requestRefund(paymentId, { reason: body.reason, amount: body.amount });
+          resolvedGuard.audit('refund_requested', { actor: 'cfo', runId: payment.runId, data: { paymentId, reason: body.reason, amount: payment.refund?.amount } });
+          return sendJson(res, 200, { payment });
+        }
+        if (method === 'POST' && action === 'dispute') {
+          const body = await readJsonBody(req);
+          const payment = resolvedGuard.payments.openDispute(paymentId, { reason: body.reason });
+          resolvedGuard.audit('dispute_opened', { actor: 'cfo', runId: payment.runId, data: { paymentId, reason: body.reason, disputeId: payment.dispute?.disputeId } });
+          return sendJson(res, 200, { payment });
+        }
+        if (method === 'GET' && action === 'dispute-package') {
+          const payment = resolvedGuard.payments.get(paymentId);
+          if (!payment) return sendJson(res, 404, { error: `Payment "${paymentId}" not found.` });
+          const auditTrail = payment.runId
+            ? resolvedGuard.auditLog.list({ runId: payment.runId, limit: 1000 })
+            : [];
+          const paymentEvents = resolvedGuard.auditLog
+            .list({ limit: 1000 })
+            .filter((e) => e.data?.paymentId === paymentId && !auditTrail.some((a) => a.seq === e.seq));
+          return sendJson(res, 200, {
+            generatedAt: new Date().toISOString(),
+            payment,
+            approval: payment.approvalId ? resolvedAgent.getApproval(payment.approvalId) : null,
+            intentMandate: payment.intentMandateId ? resolvedGuard.mandates.get(payment.intentMandateId) : null,
+            auditTrail: [...auditTrail, ...paymentEvents].sort((a, b) => a.seq - b.seq),
+            auditChain: resolvedGuard.auditLog.verify(),
+          });
+        }
+        // Bank/rail sandbox: sends a signed status callback, e.g. a rejection after submission (mock).
+        if (method === 'POST' && action === 'simulate') {
+          const body = await readJsonBody(req);
+          const event = body.event || 'payment.rejected';
+          if (!['payment.settled', 'payment.rejected'].includes(event)) {
+            return sendJson(res, 400, { error: `event must be one of payment.settled, payment.rejected (got "${event}").`, allowed: CALLBACK_EVENT_TYPES });
+          }
+          const note = body.note || (event === 'payment.rejected' ? 'Bank sandbox: beneficiary account closed (simulated).' : 'Bank sandbox: settled (simulated).');
+          const { body: cbBody, signature } = resolvedGuard.payments.buildCallback(event, paymentId, { source: 'bank_sandbox', note });
+          const result = resolvedGuard.payments.handleCallback(cbBody, signature);
+          return sendJson(res, 200, { ...result, callback: { body: JSON.parse(cbBody), signature } });
+        }
+      }
+
+      if (method === 'GET' && pathname === '/api/audit') {
+        return sendJson(res, 200, {
+          entries: resolvedGuard.auditLog.list({
+            limit: url.searchParams.get('limit') || 200,
+            runId: url.searchParams.get('runId') || undefined,
+            type: url.searchParams.get('type') || undefined,
+          }),
+          verification: resolvedGuard.auditLog.verify(),
+          persistedTo: resolvedGuard.auditLog.filePath ? 'jsonl' : 'memory',
+        });
+      }
+
+      // ---- MCP (Streamable HTTP, JSON responses) ----
+      if (pathname === '/mcp') {
+        const origin = req.headers.origin;
+        if (origin && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin)) {
+          return sendJson(res, 403, { error: 'Origin not allowed for MCP.' });
+        }
+        if (mcpAuthToken && req.headers.authorization !== `Bearer ${mcpAuthToken}`) {
+          return sendJson(res, 401, { error: 'MCP bearer token required.' });
+        }
+        if (method === 'GET') {
+          res.writeHead(405, { ...CORS_HEADERS, Allow: 'POST' });
+          return res.end();
+        }
+        if (method === 'DELETE') {
+          res.writeHead(204, CORS_HEADERS);
+          return res.end();
+        }
+        if (method === 'POST') {
+          let message;
+          try {
+            message = JSON.parse(await readRawBody(req));
+          } catch {
+            return sendJson(res, 400, mcp.parseError());
+          }
+          const response = await mcp.handleBody(message);
+          const isInit = !Array.isArray(message) && message?.method === 'initialize' && response?.result;
+          if (isInit) res.setHeader('Mcp-Session-Id', `fp-${crypto.randomUUID()}`);
+          if (!response) {
+            res.writeHead(202, CORS_HEADERS);
+            return res.end();
+          }
+          return sendJson(res, 200, response);
+        }
+      }
+
       return sendJson(res, 404, { error: `Route ${method} ${pathname} not found.` });
     } catch (err) {
       const status = Number.isInteger(err.status) ? err.status : 500;
@@ -418,6 +581,7 @@ export function createServer({
     toolsRegistry: resolvedTools,
     llmProvider,
     agent: resolvedAgent,
+    guard: resolvedGuard,
   };
 
   return server;
@@ -425,7 +589,19 @@ export function createServer({
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT) || DEFAULT_PORT;
-  const server = createServer();
+  const backendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const auditPath = process.env.AUDIT_LOG_PATH || path.join(backendRoot, 'data', 'audit-log.jsonl');
+  const bisService = createTbcBisService();
+  const solanaClient = createSolanaDevnetClient();
+  const guard = createPaymentGuard({
+    bisService,
+    solanaClient,
+    auditLog: createAuditLog({ filePath: auditPath }),
+  });
+  const server = createServer({ bisService, solanaClient, guard });
+  // Status poller: turns rail status changes into signed callbacks.
+  const pollMs = Number(process.env.PAYMENT_POLL_MS) || 15000;
+  setInterval(() => guard.reconcile().catch(() => {}), pollMs).unref();
   server.listen(port, () => {
     const { bisService, llmProvider } = server.finPilot;
     console.log(

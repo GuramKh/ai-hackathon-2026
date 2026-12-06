@@ -1789,3 +1789,291 @@ code {
   white-space: nowrap;
   border: 0;
 }
+
+/* ---- Control Center (mandates, payments, approvals, audit) ---- */
+.control-panel {
+  margin-top: 18px;
+}
+
+.control-subtitle {
+  font-size: 0.8rem;
+  text-align: right;
+}
+
+.control-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 14px;
+}
+
+.control-tab-btn {
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  padding: 8px 12px;
+  font-weight: 700;
+  font-size: 0.85rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.control-tab-btn.active {
+  color: var(--text);
+  border-bottom-color: var(--cyan);
+}
+
+.control-tab-btn:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+.control-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.control-intro {
+  margin: 0;
+  font-size: 0.84rem;
+}
+
+.control-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mandate-active,
+.mandate-form {
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mandate-form h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.mandate-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.mandate-desc {
+  margin: 0;
+  font-style: italic;
+}
+
+.mandate-none {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--warning-soft);
+  color: #fcd34d;
+  font-size: 0.85rem;
+}
+
+.mandate-limit-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.mandate-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+.mandate-bar span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--cyan), var(--emerald));
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.field legend {
+  margin-bottom: 4px;
+}
+
+.field input,
+.field select {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  padding: 8px 10px;
+  font-size: 0.88rem;
+}
+
+.field input:focus-visible,
+.field select:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 1px;
+}
+
+.field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+}
+
+.category-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.category-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.payment-list,
+.audit-list,
+.payment-history,
+.approval-reasons {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.approval-reasons li {
+  font-size: 0.82rem;
+  color: #fcd34d;
+}
+
+.approval-reasons li::before {
+  content: '• ';
+}
+
+.payment-row {
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.payment-main {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.payment-meta {
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.payment-note {
+  font-size: 0.82rem;
+  color: #fcd34d;
+}
+
+.payment-history li {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.payment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.reason-form {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+
+.reason-form .field {
+  flex: 1 1 240px;
+}
+
+.audit-head {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.audit-list {
+  max-height: 420px;
+  overflow-y: auto;
+  gap: 4px;
+}
+
+.audit-row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.audit-seq {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.audit-details {
+  grid-column: 1 / -1;
+}
+
+.invoice-injection ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.mandate-active > .btn,
+.mandate-form > .btn {
+  align-self: flex-start;
+}

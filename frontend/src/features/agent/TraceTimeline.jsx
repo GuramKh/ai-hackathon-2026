@@ -7,6 +7,7 @@ const EVENT_BADGE_CLASS = {
   tool_call: 'ev-blue',
   tool_result: 'ev-emerald',
   risk_alert: 'ev-danger',
+  firewall_alert: 'ev-danger',
   risk_auto_approved: 'ev-auto',
   approval_required: 'ev-warning',
   approval_resolved: 'ev-purple',

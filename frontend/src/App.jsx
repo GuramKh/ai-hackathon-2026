@@ -8,6 +8,7 @@ import {
   streamAgentRun,
 } from './api/client.js';
 import AccountCards from './features/treasury/AccountCards.jsx';
+import ControlCenter from './features/control/ControlCenter.jsx';
 import ApprovalCard from './features/approvals/ApprovalCard.jsx';
 import InvoiceUploadCard from './features/invoices/InvoiceUploadCard.jsx';
 import HistoryDrawer from './features/agent/HistoryDrawer.jsx';
@@ -128,6 +129,7 @@ export default function App() {
   const [invoiceResetKey, setInvoiceResetKey] = useState(0);
   const [invoicePaymentCheckKey, setInvoicePaymentCheckKey] = useState(0);
   const [announcement, setAnnouncement] = useState('');
+  const [controlRefreshKey, setControlRefreshKey] = useState(0);
 
   const abortRef = useRef(null);
   const activeRunIdRef = useRef(null);
@@ -401,6 +403,7 @@ export default function App() {
         setIsRunning(false);
       }
       setInvoicePaymentCheckKey((k) => k + 1);
+      setControlRefreshKey((k) => k + 1);
     }
   };
 
@@ -468,6 +471,7 @@ export default function App() {
     } finally {
       setApprovalBusy(false);
       setInvoicePaymentCheckKey((k) => k + 1);
+      setControlRefreshKey((k) => k + 1);
     }
   };
 
@@ -672,6 +676,16 @@ export default function App() {
             <TraceTimeline events={events} lang={lang} t={t} />
           </div>
         </div>
+
+        <ControlCenter
+          t={t}
+          lang={lang}
+          refreshKey={controlRefreshKey}
+          onPaymentsChanged={() => {
+            setInvoicePaymentCheckKey((k) => k + 1);
+            loadDashboard();
+          }}
+        />
       </main>
 
       <HistoryDrawer
